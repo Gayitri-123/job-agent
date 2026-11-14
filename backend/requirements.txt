@@ -1,0 +1,16 @@
+fastapi==0.162.7
+uvicorn[standard]==0.54.0
+sqlalchemy==2.1.8
+pydantic==2.14.3
+pydantic-settings==2.16.3
+pyjwt==2.15.1
+bcrypt==5.0.0
+python-multipart==0.0.33
+cryptography==50.0.2
+python-docx==1.2.0
+reportlab==5.1.0
+pypdf==7.1.0
+openai==3.51.0
+email-validator
+httpx==0.28.1
+psycopg[binary]==3.3.9

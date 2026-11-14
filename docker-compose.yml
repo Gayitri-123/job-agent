@@ -1,0 +1,12 @@
+# PostgreSQL for local/prod-like runs. Port 5441 avoids clashing with other local Postgres instances.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: jobagent
+      POSTGRES_PASSWORD: jobagent
+      POSTGRES_DB: jobagent
+    ports: ["127.0.0.1:5441:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+volumes:
+  pgdata:

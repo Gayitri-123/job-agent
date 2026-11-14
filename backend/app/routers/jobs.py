@@ -1,0 +1,143 @@
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from pydantic import BaseModel
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from ..db import get_db
+from ..deps import STAFF, client_ip, get_candidate_for, require_roles
+from ..models import Candidate, Job, User
+from ..serializers import job_out
+from ..services import integrations, local_engine
+from ..services.ai import AIService
+from ..services.audit import audit
+from ..services.parser import MAX_BYTES, extract_text, kind_for
+from ..services.workflow import candidate_profile, ensure_analysis
+
+router = APIRouter(prefix="/jobs", tags=["jobs"])
+
+
+class JobIn(BaseModel):
+    title: str
+    company: str
+    description: str
+    location: str | None = None
+    salary: str | None = None
+    job_reference: str | None = None
+    url: str | None = None
+    source: str = "manual"
+    analyse: bool = True
+
+
+def create_job(db: Session, user: User, body: JobIn) -> Job:
+    if not body.description.strip():
+        raise HTTPException(400, "Job description is required")
+    j = Job(**body.model_dump(exclude={"analyse"}), created_by=user.id)
+    db.add(j)
+    db.flush()
+    if body.analyse:
+        ensure_analysis(db, AIService(db, user.id), j)
+    audit(db, user.id, "job.created", "job", j.id, f"{j.title} @ {j.company}")
+    return j
+
+
+@router.get("")
+def list_jobs(q: str | None = None, limit: int = 100, user: User = Depends(require_roles(*STAFF)), db: Session = Depends(get_db)):
+    query = select(Job)
+    if q:
+        like = f"%{q.lower()}%"
+        query = query.where(or_(func.lower(Job.title).like(like), func.lower(Job.company).like(like)))
+    return [job_out(j, full=False) for j in db.scalars(query.order_by(Job.id.desc()).limit(limit))]
+
+
+@router.post("")
+def add_job(body: JobIn, user: User = Depends(require_roles(*STAFF)), db: Session = Depends(get_db)):
+    j = create_job(db, user, body)
+    db.commit()
+    return job_out(j)
+
+
+@router.post("/upload")
+async def upload_jd(file: UploadFile = File(...), title: str = Form(""), company: str = Form(""),
+                    url: str = Form(""), job_reference: str = Form(""),
+                    user: User = Depends(require_roles(*STAFF)), db: Session = Depends(get_db)):
+    kind = kind_for(file.filename, file.content_type)
+    if not kind:
+        raise HTTPException(400, "Only PDF, DOCX or TXT job descriptions are supported")
+    data = await file.read()
+    if len(data) > MAX_BYTES:
+        raise HTTPException(400, "File exceeds 10 MB")
+    text = extract_text(data, kind)
+    first = next((l.strip() for l in text.splitlines() if l.strip()), "Untitled role")
+    j = create_job(db, user, JobIn(title=title or first[:200], company=company or "Unknown employer", description=text,
+                                   url=url or None, job_reference=job_reference or None, source="upload"))
+    db.commit()
+    return job_out(j)
+
+
+@router.get("/feeds")
+def feeds(user: User = Depends(require_roles(*STAFF))):
+    return integrations.feeds_status()
+
+
+class FeedSearch(BaseModel):
+    source: str = "demo_feed"
+    keywords: str = ""
+    location: str = ""
+
+
+@router.post("/feeds/search")
+def feed_search(body: FeedSearch, user: User = Depends(require_roles(*STAFF))):
+    try:
+        return integrations.search_feed(body.source, body.keywords, body.location)
+    except RuntimeError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(502, f"Feed error: {e}")
+
+
+@router.get("/{jid}")
+def get_job(jid: int, user: User = Depends(require_roles(*STAFF)), db: Session = Depends(get_db)):
+    j = db.get(Job, jid)
+    if not j:
+        raise HTTPException(404, "Job not found")
+    return job_out(j)
+
+
+@router.post("/{jid}/analyse")
+def analyse(jid: int, request: Request, user: User = Depends(require_roles(*STAFF)), db: Session = Depends(get_db)):
+    j = db.get(Job, jid)
+    if not j:
+        raise HTTPException(404, "Job not found")
+    ensure_analysis(db, AIService(db, user.id), j, force=True)
+    audit(db, user.id, "job.analysed", "job", j.id, j.title, ip=client_ip(request))
+    db.commit()
+    return job_out(j)
+
+
+@router.get("/{jid}/match/{cid}")
+def match(jid: int, cid: int, user: User = Depends(require_roles(*STAFF)), db: Session = Depends(get_db)):
+    j = db.get(Job, jid)
+    if not j:
+        raise HTTPException(404, "Job not found")
+    c = get_candidate_for(db, user, cid)
+    analysis = ensure_analysis(db, AIService(db, user.id), j)
+    db.commit()
+    return local_engine.match_candidate(candidate_profile(db, c), analysis)
+
+
+@router.get("/{jid}/suggest-candidates")
+def suggest(jid: int, limit: int = 5, user: User = Depends(require_roles(*STAFF)), db: Session = Depends(get_db)):
+    j = db.get(Job, jid)
+    if not j:
+        raise HTTPException(404, "Job not found")
+    analysis = ensure_analysis(db, AIService(db, user.id), j)
+    db.commit()
+    q = select(Candidate).where(Candidate.status == "active")
+    if user.role == "executive":
+        q = q.where(Candidate.assigned_executive_id == user.id)
+    res = []
+    for c in db.scalars(q):
+        m = local_engine.match_candidate(candidate_profile(db, c), analysis)
+        res.append({"candidate_id": c.id, "full_name": c.full_name, "headline": c.headline, "score": m["score"],
+                    "matched_skills": m["matched_skills"][:6], "gaps": len(m["flags"])})
+    return sorted(res, key=lambda r: -r["score"])[:limit]
