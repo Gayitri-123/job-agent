@@ -189,6 +189,82 @@ class BulkItem(TimestampMixin, Base):
     candidate = relationship("Candidate")
 
 
+class AgentProfile(TimestampMixin, Base):
+    """Per-candidate settings for the automatic job agent (a separate table so existing databases
+    pick it up through create_all)."""
+    __tablename__ = "agent_profiles"
+    candidate_id: Mapped[int] = mapped_column(ForeignKey("candidates.id", ondelete="CASCADE"), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Explicit consent to applications being sent automatically (separate from consent_applications).
+    consent_auto_apply: Mapped[bool] = mapped_column(Boolean, default=False)
+    consent_recorded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    keywords: Mapped[list] = mapped_column(JSON, default=list)   # empty → candidate.preferred_titles
+    locations: Mapped[list] = mapped_column(JSON, default=list)  # empty → candidate.preferred_locations
+    daily_cap: Mapped[int | None] = mapped_column(Integer, nullable=True)     # overrides agency default
+    min_score: Mapped[int | None] = mapped_column(Integer, nullable=True)     # overrides agency default
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    candidate = relationship("Candidate")
+
+
+AGENT_TASK_STATUSES = ("awaiting_approval", "needs_human", "applied", "test_sent", "skipped", "rejected", "failed")
+# Statuses that use up a candidate's daily agent allowance.
+AGENT_COUNTED = ("awaiting_approval", "needs_human", "applied", "test_sent")
+
+
+class AgentRun(Base):
+    __tablename__ = "agent_runs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    trigger: Mapped[str] = mapped_column(String(20))  # schedule|manual
+    triggered_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    candidate_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # set when run for one candidate
+    status: Mapped[str] = mapped_column(String(20), default="running")  # running|done|failed
+    stats: Mapped[dict] = mapped_column(JSON, default=dict)
+    log: Mapped[list] = mapped_column(JSON, default=list)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class AgentTask(TimestampMixin, Base):
+    """One decision the agent made about one job for one candidate."""
+    __tablename__ = "agent_tasks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("agent_runs.id"), nullable=True, index=True)
+    candidate_id: Mapped[int] = mapped_column(ForeignKey("candidates.id", ondelete="CASCADE"), index=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), index=True)
+    application_id: Mapped[int | None] = mapped_column(ForeignKey("applications.id"), nullable=True)
+    dedupe_key: Mapped[str] = mapped_column(String(1000), index=True)
+    score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    route: Mapped[str] = mapped_column(String(20), default="human")  # email|ats|human
+    route_target: Mapped[str | None] = mapped_column(String(500), nullable=True)  # email address or ATS channel id
+    status: Mapped[str] = mapped_column(String(30), index=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+    candidate = relationship("Candidate")
+    job = relationship("Job")
+
+
+class OutboundEmail(Base):
+    """Every email the agent sends (or, in test mode, writes to the outbox instead of sending)."""
+    __tablename__ = "outbound_emails"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20))  # application|summary
+    to_addr: Mapped[str] = mapped_column(String(320))
+    intended_to: Mapped[str | None] = mapped_column(String(320), nullable=True)  # original recipient when redirected
+    subject: Mapped[str] = mapped_column(String(500))
+    body: Mapped[str] = mapped_column(Text)
+    attachments: Mapped[list] = mapped_column(JSON, default=list)  # [{name, size}]
+    message_id: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    mode: Mapped[str] = mapped_column(String(20))  # outbox|smtp|redirect
+    status: Mapped[str] = mapped_column(String(20))  # outbox|sent|failed
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    application_id: Mapped[int | None] = mapped_column(ForeignKey("applications.id"), nullable=True, index=True)
+    recipient_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+
+
 class AIUsage(Base):
     __tablename__ = "ai_usage"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -216,6 +292,18 @@ class AuditLog(Base):
     user = relationship("User")
 
 
+class ApplicationReply(TimestampMixin, Base):
+    """An employer reply pasted against an application, with its automatic classification."""
+    __tablename__ = "application_replies"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    application_id: Mapped[int] = mapped_column(ForeignKey("applications.id", ondelete="CASCADE"), index=True)
+    text: Mapped[str] = mapped_column(Text)
+    classification: Mapped[str] = mapped_column(String(30))
+    suggested_status: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    applied_status: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+
+
 class AppSetting(Base):
     __tablename__ = "app_settings"
     key: Mapped[str] = mapped_column(String(80), primary_key=True)
@@ -231,4 +319,29 @@ DEFAULT_SETTINGS = {
     "retention_days": 365,
     "default_template": "modern",
     "monthly_ai_budget_usd": 250,
+    # Job agent
+    "agent_enabled": False,
+    "agent_mode": "approve",           # approve = executive approves each application; auto = agent sends by itself
+    "agent_run_hour": 7,               # daily run, UK time (0-23)
+    "agent_daily_cap_per_candidate": 5,
+    "agent_daily_cap_agency": 100,
+    "agent_min_score": 60,             # minimum match score (0-100) before the agent prepares an application
+    "agent_sources": ["demo_feed"],    # demo_feed | reed | adzuna | company_boards
+    # Employers whose careers pages the agent reads (public job-board APIs). Examples; replace with the agency's targets.
+    "agent_company_boards": [
+        {"provider": "greenhouse", "slug": "monzo", "name": "Monzo"},
+        {"provider": "greenhouse", "slug": "deliveroo", "name": "Deliveroo"},
+        {"provider": "greenhouse", "slug": "starlingbank", "name": "Starling Bank"},
+        {"provider": "greenhouse", "slug": "gocardless", "name": "GoCardless"},
+        {"provider": "greenhouse", "slug": "skyscanner", "name": "Skyscanner"},
+        {"provider": "greenhouse", "slug": "checkoutcom", "name": "Checkout.com"},
+        {"provider": "greenhouse", "slug": "octopusenergy", "name": "Octopus Energy"},
+        {"provider": "greenhouse", "slug": "clearbank", "name": "ClearBank"},
+        {"provider": "ashby", "slug": "wayve", "name": "Wayve"},
+        {"provider": "ashby", "slug": "synthesia", "name": "Synthesia"},
+        {"provider": "ashby", "slug": "multiverse", "name": "Multiverse"},
+        {"provider": "smartrecruiters", "slug": "BoschGroup", "name": "Bosch"},
+        {"provider": "smartrecruiters", "slug": "Wise", "name": "Wise"},
+    ],
+    "agent_daily_summary": True,
 }

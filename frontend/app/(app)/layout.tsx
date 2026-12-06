@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
-  BarChart3, Briefcase, ClipboardList, FileText, Layers, LayoutDashboard, LogOut, Menu, Plane, ScrollText, Settings, Users, UsersRound,
+  BarChart3, Bot, LineChart, Briefcase, ClipboardList, FileText, Layers, LayoutDashboard, LogOut, Menu, Plane, ScrollText, Settings, Users, UsersRound,
 } from "lucide-react";
 import { ROLE_LABEL, Role, useAuth } from "@/lib/auth";
 import { cx, Spinner } from "@/components/ui";
@@ -15,10 +15,12 @@ const MGR: Role[] = ["super_admin", "manager"];
 const NAV: NavItem[] = [
   { href: "/admin", label: "Agency overview", icon: BarChart3, roles: MGR },
   { href: "/dashboard", label: "My dashboard", icon: LayoutDashboard, roles: ["executive"] },
+  { href: "/agent", label: "Job Agent", icon: Bot, roles: STAFF },
   { href: "/candidates", label: "Candidates", icon: Users, roles: STAFF },
   { href: "/builder", label: "AI Resume Builder", icon: FileText, roles: STAFF },
   { href: "/bulk", label: "Bulk processing", icon: Layers, roles: STAFF },
   { href: "/applications", label: "Applications", icon: ClipboardList, roles: STAFF },
+  { href: "/insights", label: "Insights", icon: LineChart, roles: STAFF },
   { href: "/jobs", label: "Jobs", icon: Briefcase, roles: STAFF },
   { href: "/admin/team", label: "Team & assignment", icon: UsersRound, roles: MGR },
   { href: "/admin/audit", label: "Audit log", icon: ScrollText, roles: MGR },

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import MANAGERS, STAFF, client_ip, get_candidate_for, require_roles
-from ..models import (Application, AuditLog, BulkItem, Candidate, CoverLetter, ResumeFile, ResumeVersion, User)
+from ..models import (AgentProfile, AgentTask, OutboundEmail, Application, AuditLog, BulkItem, Candidate, CoverLetter, ResumeFile, ResumeVersion, User)
 from ..serializers import (application_out, audit_out, candidate_out, letter_out, resume_file_out, resume_out)
 from ..services import storage
 from ..services.ai import AIService
@@ -280,6 +280,10 @@ def erase_candidate(cid: int, request: Request, user: User = Depends(require_rol
     for a in db.scalars(select(Application).where(Application.candidate_id == cid)):
         if a.evidence_file:
             storage.delete(a.evidence_file)
+    app_ids = select(Application.id).where(Application.candidate_id == cid)
+    db.execute(delete(OutboundEmail).where(OutboundEmail.application_id.in_(app_ids)))
+    db.execute(delete(AgentTask).where(AgentTask.candidate_id == cid))
+    db.execute(delete(AgentProfile).where(AgentProfile.candidate_id == cid))
     db.execute(delete(BulkItem).where(BulkItem.candidate_id == cid))
     db.execute(delete(Application).where(Application.candidate_id == cid))
     db.execute(delete(CoverLetter).where(CoverLetter.candidate_id == cid))

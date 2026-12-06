@@ -10,6 +10,7 @@ from ..db import get_db
 from ..deps import client_ip, require_roles
 from ..models import Application, Candidate, ResumeFile, ResumeVersion, User
 from ..serializers import candidate_out, iso, resume_file_out, resume_out
+from ..services import agent
 from ..services.audit import audit
 from ..services.gdpr import export_response
 from ..utils import utcnow
@@ -38,6 +39,8 @@ def me(user: User = Depends(require_roles("candidate")), db: Session = Depends(g
                           "resume_version_id": a.resume_version_id} for a in apps],
         "resume_versions": [resume_out(r, full=False) for r in versions],
         "resume_files": [resume_file_out(f) for f in files],
+        "consent_auto_apply": bool((p := agent.get_profile(db, c.id)) and p.consent_auto_apply),
+        "agent_enabled": bool(p and p.enabled),
     }
 
 
@@ -66,6 +69,7 @@ def update_me(body: PortalPatch, request: Request, user: User = Depends(require_
 class ConsentIn(BaseModel):
     consent_processing: bool
     consent_applications: bool
+    consent_auto_apply: bool | None = None
 
 
 @router.post("/consent")
@@ -73,8 +77,16 @@ def consent(body: ConsentIn, request: Request, user: User = Depends(require_role
     c = _me(db, user)
     c.consent_processing, c.consent_applications = body.consent_processing, body.consent_applications
     c.consent_recorded_at = utcnow()
+    auto = body.consent_auto_apply
+    if auto is not None or not body.consent_applications:
+        p = agent.get_profile(db, c.id, create=True)
+        auto = bool(auto) and body.consent_applications
+        if p.consent_auto_apply != auto:
+            p.consent_auto_apply, p.consent_recorded_at = auto, utcnow()
+        if not auto:
+            p.enabled = False
     audit(db, user.id, "candidate.consent", "candidate", c.id,
-          f"processing={body.consent_processing}, applications={body.consent_applications}", ip=client_ip(request))
+          f"processing={body.consent_processing}, applications={body.consent_applications}, auto_apply={auto}", ip=client_ip(request))
     db.commit()
     return me(user, db)
 

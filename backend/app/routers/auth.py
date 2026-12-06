@@ -1,3 +1,4 @@
+import time
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -16,6 +17,24 @@ from ..utils import utcnow
 router = APIRouter(tags=["auth & users"])
 
 
+_FAILS: dict[str, list[float]] = {}
+_FAIL_LIMIT, _FAIL_WINDOW = 5, 300.0
+_DUMMY_HASH = hash_password("not-a-real-password")
+
+
+def _throttled(key: str) -> bool:
+    now = time.monotonic()
+    recent = [t for t in _FAILS.get(key, []) if now - t < _FAIL_WINDOW]
+    _FAILS[key] = recent
+    if not recent:
+        _FAILS.pop(key, None)
+    return len(recent) >= _FAIL_LIMIT
+
+
+def _record_fail(key: str) -> None:
+    _FAILS.setdefault(key, []).append(time.monotonic())
+
+
 class LoginIn(BaseModel):
     email: str
     password: str
@@ -23,8 +42,16 @@ class LoginIn(BaseModel):
 
 @router.post("/auth/login")
 def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
-    u = db.scalar(select(User).where(func.lower(User.email) == body.email.lower().strip()))
-    if not u or not verify_password(body.password, u.password_hash) or not u.is_active:
+    email = body.email.lower().strip()
+    keys = [f"e:{email}", f"i:{client_ip(request)}"]
+    if any(_throttled(k) for k in keys):
+        raise HTTPException(429, "Too many failed sign-in attempts. Try again in a few minutes.")
+    u = db.scalar(select(User).where(func.lower(User.email) == email))
+    # Always run a bcrypt check so response time doesn't reveal whether the account exists.
+    pw_ok = verify_password(body.password, u.password_hash if u else _DUMMY_HASH)
+    if not u or not pw_ok or not u.is_active:
+        for k in keys:
+            _record_fail(k)
         audit(db, u.id if u else None, "auth.login_failed", "user", u.id if u else None, body.email[:100], ip=client_ip(request))
         db.commit()
         raise HTTPException(401, "Invalid email or password")
@@ -35,7 +62,7 @@ def login(body: LoginIn, request: Request, db: Session = Depends(get_db)):
     if u.role == "candidate":
         c = db.scalar(select(Candidate).where(Candidate.user_id == u.id))
         out["candidate_id"] = c.id if c else None
-    return {"token": create_token(u.id, u.role), "user": out}
+    return {"token": create_token(u.id, u.role, u.password_hash), "user": out}
 
 
 @router.get("/auth/me")
@@ -81,7 +108,7 @@ def create_user(body: UserIn, request: Request, user: User = Depends(require_rol
     if body.role not in ROLES:
         raise HTTPException(400, "Invalid role")
     if user.role == "manager" and body.role not in ("executive", "candidate"):
-        raise HTTPException(403, "Managers can only create executives")
+        raise HTTPException(403, "Managers can only create executives and candidates")
     if len(body.password) < 8:
         raise HTTPException(400, "Password must be at least 8 characters")
     if db.scalar(select(User).where(func.lower(User.email) == body.email.lower())):
@@ -100,9 +127,13 @@ def update_user(uid: int, body: UserPatch, request: Request, user: User = Depend
     u = db.get(User, uid)
     if not u:
         raise HTTPException(404, "User not found")
-    if user.role == "manager" and (u.role not in ("executive",) or (body.role and body.role != "executive")):
-        raise HTTPException(403, "Managers can only manage executives")
+    if user.role == "manager" and (u.role not in ("executive", "candidate") or (body.role and body.role not in ("executive", "candidate"))):
+        raise HTTPException(403, "Managers can only manage executives and candidates")
     data = body.model_dump(exclude_unset=True)
+    if u.id == user.id and (data.get("is_active") is False or ("role" in data and data["role"] != u.role)):
+        raise HTTPException(400, "You can't deactivate your own account or change your own role")
+    if data.get("password") is not None and len(data["password"]) < 8:
+        raise HTTPException(400, "Password must be at least 8 characters")
     if "role" in data and data["role"] not in ROLES:
         raise HTTPException(400, "Invalid role")
     if data.get("password"):

@@ -4,7 +4,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..deps import STAFF, client_ip, get_candidate_for, require_roles
+from ..deps import STAFF, client_ip, get_candidate_for, get_setting, require_roles
 from ..models import Candidate, Job, User
 from ..serializers import job_out
 from ..services import integrations, local_engine
@@ -86,9 +86,10 @@ class FeedSearch(BaseModel):
 
 
 @router.post("/feeds/search")
-def feed_search(body: FeedSearch, user: User = Depends(require_roles(*STAFF))):
+def feed_search(body: FeedSearch, user: User = Depends(require_roles(*STAFF)), db: Session = Depends(get_db)):
     try:
-        return integrations.search_feed(body.source, body.keywords, body.location)
+        boards = get_setting(db, "agent_company_boards") or [] if body.source == "company_boards" else None
+        return integrations.search_feed(body.source, body.keywords, body.location, boards=boards)
     except RuntimeError as e:
         raise HTTPException(400, str(e))
     except Exception as e:

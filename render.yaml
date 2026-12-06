@@ -1,0 +1,84 @@
+services:
+  - type: web
+    name: job-agent-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.13.13"
+      - key: ENVIRONMENT
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: job-agent-db
+          property: connectionString
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ENCRYPTION_KEY
+        generateValue: true
+      - key: CORS_ORIGINS
+        fromService:
+          type: web
+          name: job-agent-web
+          envVarKey: RENDER_EXTERNAL_URL
+      - key: SEED_DEMO_ON_STARTUP
+        value: "true"
+      - key: BOOTSTRAP_AGENCY_NAME
+        value: "AIMU Global"
+      - key: BOOTSTRAP_ADMIN_NAME
+        value: "AIMU Global Admin"
+      - key: BOOTSTRAP_ADMIN_EMAIL
+        value: "admissions@aimuglobal.com"
+      - key: BOOTSTRAP_ADMIN_PASSWORD
+        sync: false
+      - key: REED_API_KEY
+        sync: false
+      - key: ADZUNA_APP_ID
+        sync: false
+      - key: ADZUNA_APP_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: MAIL_MODE
+        value: outbox
+      - key: SMTP_HOST
+        value: smtp.hostinger.com
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_STARTTLS
+        value: "true"
+      - key: SMTP_USER
+        value: admissions@aimuglobal.com
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: MAIL_FROM
+        value: "AIMU Global <admissions@aimuglobal.com>"
+      - key: RUN_WORKER
+        value: "true"
+      - key: RUN_AGENT_SCHEDULER
+        value: "true"
+
+  - type: web
+    name: job-agent-web
+    runtime: node
+    plan: free
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: API_URL
+        fromService:
+          type: web
+          name: job-agent-api
+          envVarKey: RENDER_EXTERNAL_URL
+
+databases:
+  - name: job-agent-db
+    plan: free
+    postgresMajorVersion: "16"

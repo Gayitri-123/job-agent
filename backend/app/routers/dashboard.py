@@ -221,11 +221,34 @@ class SettingsIn(BaseModel):
     values: dict
 
 
+def _validate_setting(k: str, v) -> str | None:
+    if k == "agent_mode" and v not in ("approve", "auto"):
+        return "agent_mode must be 'approve' or 'auto'"
+    valid_sources = {f["id"] for f in integrations.feeds_status()}
+    if k == "agent_sources" and (not isinstance(v, list) or set(v) - valid_sources):
+        return f"agent_sources must be a list of {', '.join(sorted(valid_sources))}"
+    if k == "agent_company_boards":
+        from ..services.company_boards import PROVIDERS
+        if not isinstance(v, list) or len(v) > 200:
+            return "agent_company_boards must be a list (max 200)"
+        for b in v:
+            if not isinstance(b, dict) or b.get("provider") not in PROVIDERS or not str(b.get("slug") or "").strip():
+                return f"Each careers page needs a system ({', '.join(PROVIDERS)}) and a company name"
+    if k == "agent_run_hour" and not (isinstance(v, int) and 0 <= v <= 23):
+        return "agent_run_hour must be 0-23"
+    if k in ("agent_daily_cap_per_candidate", "agent_daily_cap_agency", "agent_min_score") and not (isinstance(v, int) and v >= 0):
+        return f"{k} must be a whole number of 0 or more"
+    return None
+
+
 @router.put("/settings")
 def put_settings(body: SettingsIn, user: User = Depends(require_roles("super_admin")), db: Session = Depends(get_db)):
     for k, v in body.values.items():
         if k not in DEFAULT_SETTINGS:
             raise HTTPException(400, f"Unknown setting {k}")
+        err = _validate_setting(k, v)
+        if err:
+            raise HTTPException(400, err)
         row = db.get(AppSetting, k)
         if row:
             row.value = v

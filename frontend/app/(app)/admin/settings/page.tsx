@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { Bot, Database, Rss, ShieldCheck } from "lucide-react";
 import { api } from "@/lib/api";
+import { CareersPagesEditor } from "@/components/CareersPagesEditor";
 import { Check } from "@/components/CandidateForm";
 import { Badge, Button, Card, Field, Input, PageHeader, Select, Spinner, toast, useLoad } from "@/components/ui";
 
@@ -16,7 +17,9 @@ export default function SettingsPage() {
   async function save() {
     const { _runtime, ...values } = s;
     try {
-      const r = await api.put("/settings", { values: { ...values, daily_target: Number(values.daily_target), retention_days: Number(values.retention_days), automation_rate_per_minute: Number(values.automation_rate_per_minute), monthly_ai_budget_usd: Number(values.monthly_ai_budget_usd) } });
+      const r = await api.put("/settings", { values: { ...values, daily_target: Number(values.daily_target), retention_days: Number(values.retention_days), automation_rate_per_minute: Number(values.automation_rate_per_minute), monthly_ai_budget_usd: Number(values.monthly_ai_budget_usd),
+        agent_run_hour: Number(values.agent_run_hour), agent_daily_cap_per_candidate: Number(values.agent_daily_cap_per_candidate),
+        agent_daily_cap_agency: Number(values.agent_daily_cap_agency), agent_min_score: Number(values.agent_min_score) } });
       setData(r);
       reloadInteg();
       toast("Settings saved");
@@ -36,6 +39,42 @@ export default function SettingsPage() {
               <Select value={s.default_template} onChange={set("default_template")}>{(templates as any[] | null)?.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</Select>
             </Field>
             <Field label="Monthly AI budget (USD)" hint="Hard cap: once recorded AI cost this month reaches it, AI calls stop and the built-in engine is used. 0 = no cap."><Input type="number" min={0} value={s.monthly_ai_budget_usd} onChange={set("monthly_ai_budget_usd")} /></Field>
+          </div>
+        </Card>
+
+        <Card title={<span className="flex items-center gap-2"><Bot className="h-4 w-4 text-teal-600" />Job Agent</span>} className="lg:col-span-2">
+          <div className="grid gap-4 md:grid-cols-2">
+            <div className="space-y-3">
+              <Check label="Turn on Job Agent (daily run and Run now)" checked={!!s.agent_enabled} onChange={(v) => setS({ ...s, agent_enabled: v })} />
+              <Field label="Sending" hint="Even in auto mode, applications with gaps against the job's required skills wait for approval.">
+                <Select value={s.agent_mode} onChange={set("agent_mode")}>
+                  <option value="approve">An executive approves every application before it&apos;s sent</option>
+                  <option value="auto">Send automatically when the match has no gaps</option>
+                </Select>
+              </Field>
+              <div>
+                <div className="mb-1 text-xs font-medium text-navy-600">Job feeds to search</div>
+                <div className="flex flex-wrap gap-4">
+                  {integ.job_feeds.map((f: any) => (
+                    <Check key={f.id} label={<>{f.name}{!f.configured && <span className="text-navy-400"> (no key)</span>}</>}
+                      checked={(s.agent_sources || []).includes(f.id)}
+                      onChange={(v) => setS({ ...s, agent_sources: v ? [...(s.agent_sources || []), f.id] : (s.agent_sources || []).filter((x: string) => x !== f.id) })} />
+                  ))}
+                </div>
+              </div>
+              <Check label="Email each executive a daily summary after the scheduled run" checked={!!s.agent_daily_summary} onChange={(v) => setS({ ...s, agent_daily_summary: v })} />
+            </div>
+            <div className="grid content-start gap-3 sm:grid-cols-2">
+              <Field label="Daily run time (UK, hour 0-23)"><Input type="number" min={0} max={23} value={s.agent_run_hour} onChange={set("agent_run_hour")} /></Field>
+              <Field label="Minimum match score (%)"><Input type="number" min={0} max={100} value={s.agent_min_score} onChange={set("agent_min_score")} /></Field>
+              <Field label="Applications per candidate per day"><Input type="number" min={0} value={s.agent_daily_cap_per_candidate} onChange={set("agent_daily_cap_per_candidate")} /></Field>
+              <Field label="Applications per day, whole agency"><Input type="number" min={0} value={s.agent_daily_cap_agency} onChange={set("agent_daily_cap_agency")} /></Field>
+              <p className="text-xs text-navy-500 sm:col-span-2"><b>UK jobs only &amp; 100% free feeds.</b> GOV.UK Find a Job, NHS Jobs and Employers&apos; careers pages require no API key at all. Reed, Adzuna, Jooble and Careerjet use free API keys (no paid subscription needed) and aggregate jobs across thousands of UK employers and boards (including Totaljobs &amp; CV-Library listings syndicated to aggregators). Closed platforms without open APIs (LinkedIn, Indeed, standalone Totaljobs/CV-Library posts, and shift apps like Indeed Flex, Job Today, Adia, Stint, Coople) can be added via <i>Add a job</i> on the Job Agent page or Bulk upload.</p>
+              <p className="text-xs text-navy-500 sm:col-span-2">Candidates must give separate consent to automatic applying (on their Job Agent tab or in the portal). Applications go out by email only when the advert asks for email applications, and through an employer ATS only when it&apos;s an approved channel below and controlled automation is on. Everything else is queued for a person to apply by hand.</p>
+            </div>
+          </div>
+          <div className="mt-5 border-t border-navy-100 pt-4">
+            <CareersPagesEditor value={s.agent_company_boards || []} onChange={(v) => setS({ ...s, agent_company_boards: v })} />
           </div>
         </Card>
 

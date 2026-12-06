@@ -4,7 +4,7 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from ..models import Application, Candidate, CoverLetter, Job, ResumeFile, ResumeVersion, User
+from ..models import Application, BulkItem, Candidate, CoverLetter, Job, ResumeFile, ResumeVersion, User
 from .ai import AIService
 from .audit import audit
 from .dedupe import find_duplicate, norm_ref, norm_url
@@ -117,3 +117,14 @@ def create_application(db: Session, user: User, c: Candidate, job: Job, rv: Resu
     audit(db, user.id, "application.created", "application", app.id, f"{c.full_name} → {job.title} @ {job.company}",
           {"duplicate_of": dup.id if dup else None})
     return app, None
+
+
+def mark_submitted(db: Session, a: Application, method: str, evidence: str, user_id: int | None, ip: str | None = None) -> None:
+    """Record a confirmed submission. Callers must already hold confirmation evidence."""
+    a.status = "applied"
+    a.date_submitted = utcnow()
+    a.submission_method = method
+    a.submission_evidence = evidence
+    for bi in db.scalars(select(BulkItem).where(BulkItem.application_id == a.id)):
+        bi.status = "submitted"
+    audit(db, user_id, "application.submitted", "application", a.id, f"{method}: {evidence[:120]}", ip=ip)

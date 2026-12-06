@@ -14,13 +14,13 @@ export default function Portal() {
   useEffect(() => { if (!loading && (!user || user.role !== "candidate")) router.replace("/login"); }, [user, loading, router]);
   const { data: me, reload } = useLoad(() => (user?.role === "candidate" ? api.get("/portal/me") : Promise.resolve(null)), [user?.id]);
   const [form, setForm] = useState<any>(null);
-  const [consent, setConsent] = useState({ consent_processing: false, consent_applications: false });
+  const [consent, setConsent] = useState({ consent_processing: false, consent_applications: false, consent_auto_apply: false });
   const [delOpen, setDelOpen] = useState(false);
   useEffect(() => {
     if (!me) return;
     setForm({ phone: me.phone || "", location: me.location || "", preferred_titles: me.preferred_titles.join(", "), preferred_locations: me.preferred_locations.join(", "),
       desired_salary: me.desired_salary || "", employment_type: me.employment_type, notice_period: me.notice_period || "", work_authorisation: me.work_authorisation || "" });
-    setConsent({ consent_processing: me.consent_processing, consent_applications: me.consent_applications });
+    setConsent({ consent_processing: me.consent_processing, consent_applications: me.consent_applications, consent_auto_apply: !!me.consent_auto_apply });
   }, [me]);
 
   if (!me || !form) return <Spinner />;
@@ -121,7 +121,8 @@ export default function Portal() {
             <Card title="Consent & privacy" actions={<Button size="sm" onClick={saveConsent}>Save</Button>}>
               <div className="space-y-2">
                 <Check label="I consent to the agency processing my personal data to find suitable roles." checked={consent.consent_processing} onChange={(v) => setConsent({ ...consent, consent_processing: v })} />
-                <Check label="I consent to the agency submitting applications on my behalf." checked={consent.consent_applications} onChange={(v) => setConsent({ ...consent, consent_applications: v })} />
+                <Check label="I consent to the agency submitting applications on my behalf." checked={consent.consent_applications} onChange={(v) => setConsent({ ...consent, consent_applications: v, consent_auto_apply: v && consent.consent_auto_apply })} />
+                <Check label="I consent to the agency's Job Agent finding jobs and sending applications for me automatically, within the daily limit the agency sets." checked={consent.consent_auto_apply} disabled={!consent.consent_applications} onChange={(v) => setConsent({ ...consent, consent_auto_apply: v })} />
                 <p className="text-xs text-navy-500">Last recorded {fmtDate(me.consent_recorded_at, true)}. Withdrawing consent stops new CVs and applications immediately.</p>
               </div>
               <div className="mt-4 flex flex-wrap gap-2">

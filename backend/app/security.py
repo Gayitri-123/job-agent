@@ -1,5 +1,6 @@
 import base64
 import hashlib
+import logging
 from datetime import datetime, timedelta, timezone
 
 import bcrypt
@@ -10,6 +11,8 @@ from sqlalchemy.types import String, TypeDecorator
 from .config import get_settings
 
 settings = get_settings()
+log = logging.getLogger("jobagent.security")
+UNREADABLE = "[unreadable]"
 
 
 def hash_password(pw: str) -> str:
@@ -23,9 +26,15 @@ def verify_password(pw: str, hashed: str) -> bool:
         return False
 
 
-def create_token(user_id: int, role: str) -> str:
+def password_version(password_hash: str) -> str:
+    """Fingerprint of the current password hash; changing the password invalidates old tokens."""
+    return hashlib.sha256(password_hash.encode()).hexdigest()[:16]
+
+
+def create_token(user_id: int, role: str, password_hash: str = "") -> str:
     exp = datetime.now(timezone.utc) + timedelta(minutes=settings.access_token_minutes)
-    return jwt.encode({"sub": str(user_id), "role": role, "exp": exp}, settings.secret_key, algorithm="HS256")
+    return jwt.encode({"sub": str(user_id), "role": role, "pv": password_version(password_hash), "exp": exp},
+                      settings.secret_key, algorithm="HS256")
 
 
 def decode_token(token: str) -> dict:
@@ -34,8 +43,13 @@ def decode_token(token: str) -> dict:
 
 def _fernet() -> Fernet:
     key = settings.encryption_key
-    if not key:
-        key = base64.urlsafe_b64encode(hashlib.sha256(settings.secret_key.encode()).digest()).decode()
+    if key:
+        try:
+            return Fernet(key)
+        except ValueError:
+            key = base64.urlsafe_b64encode(hashlib.sha256(key.encode()).digest()).decode()
+            return Fernet(key)
+    key = base64.urlsafe_b64encode(hashlib.sha256(settings.secret_key.encode()).digest()).decode()
     return Fernet(key)
 
 
@@ -51,6 +65,8 @@ class EncryptedString(TypeDecorator):
     def process_bind_param(self, value, dialect):
         if value is None or value == "":
             return value
+        if value == UNREADABLE:  # never overwrite real ciphertext with the placeholder
+            raise ValueError("Refusing to save an unreadable placeholder; fix the encryption key first")
         return _F.encrypt(value.encode()).decode()
 
     def process_result_value(self, value, dialect):
@@ -59,4 +75,5 @@ class EncryptedString(TypeDecorator):
         try:
             return _F.decrypt(value.encode()).decode()
         except InvalidToken:
-            return "[unreadable]"
+            log.error("Could not decrypt a stored value: SECRET_KEY/ENCRYPTION_KEY changed since it was written")
+            return UNREADABLE

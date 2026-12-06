@@ -1,7 +1,7 @@
 "use client";
 import { Loader2, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { APP_STATUS, BULK_STATUS, Tone } from "@/lib/format";
+import { AGENT_STATUS, APP_STATUS, BULK_STATUS, Tone } from "@/lib/format";
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
@@ -84,8 +84,8 @@ export function Badge({ tone = "slate", children, dot }: { tone?: Tone; children
   );
 }
 
-export function StatusBadge({ status, kind = "app" }: { status: string; kind?: "app" | "bulk" }) {
-  const s = (kind === "app" ? APP_STATUS : BULK_STATUS)[status] || { label: status, tone: "slate" as Tone };
+export function StatusBadge({ status, kind = "app" }: { status: string; kind?: "app" | "bulk" | "agent" }) {
+  const s = ({ app: APP_STATUS, bulk: BULK_STATUS, agent: AGENT_STATUS })[kind][status] || { label: status, tone: "slate" as Tone };
   return <Badge tone={s.tone} dot>{s.label}</Badge>;
 }
 

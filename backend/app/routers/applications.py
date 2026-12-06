@@ -16,7 +16,7 @@ from ..services import docgen, integrations, storage
 from ..services.ai import AIService
 from ..services.audit import audit
 from ..services.dedupe import find_duplicate
-from ..services.workflow import build_checklist, candidate_profile, checklist_complete, create_application, ensure_analysis, job_meta
+from ..services.workflow import mark_submitted, build_checklist, candidate_profile, checklist_complete, create_application, ensure_analysis, job_meta
 from ..utils import utcnow
 
 router = APIRouter(prefix="/applications", tags=["applications"])
@@ -242,13 +242,7 @@ def draft_answers(aid: int, body: AnswersIn, user: User = Depends(require_roles(
 
 
 def _mark_submitted(db: Session, a: Application, method: str, evidence: str, user: User, request: Request):
-    a.status = "applied"
-    a.date_submitted = utcnow()
-    a.submission_method = method
-    a.submission_evidence = evidence
-    for bi in db.scalars(select(BulkItem).where(BulkItem.application_id == a.id)):
-        bi.status = "submitted"
-    audit(db, user.id, "application.submitted", "application", a.id, f"{method}: {evidence[:120]}", ip=client_ip(request))
+    mark_submitted(db, a, method, evidence, user.id, ip=client_ip(request))
 
 
 @router.post("/{aid}/submit-manual")

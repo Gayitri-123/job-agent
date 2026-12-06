@@ -8,12 +8,14 @@ run `python -m app.worker` as separate processes (row claiming is atomic via UPD
 import logging
 import threading
 import time
+from datetime import timedelta
 
 from sqlalchemy import select, update
 
 from ..config import get_settings
 from ..db import SessionLocal
 from ..models import BulkBatch, BulkItem, Candidate, User
+from ..utils import utcnow
 from .audit import audit
 from .workflow import create_application, ensure_analysis, generate_cover_letter, generate_resume
 from .ai import AIService
@@ -23,7 +25,26 @@ settings = get_settings()
 _stop = threading.Event()
 
 
+STALE_AFTER = timedelta(minutes=15)
+MAX_ATTEMPTS = 3
+
+
+def recover_stale(db) -> int:
+    """Items stuck in `analysing` (worker crashed mid-item): retry them, or fail them after MAX_ATTEMPTS."""
+    cutoff = utcnow() - STALE_AFTER
+    stale = db.scalars(select(BulkItem).where(BulkItem.status == "analysing", BulkItem.updated_at < cutoff)).all()
+    for it in stale:
+        if it.attempts >= MAX_ATTEMPTS:
+            it.status, it.queued, it.error = "failed", False, f"Processing did not finish after {it.attempts} attempts"
+        else:
+            it.status = "pending"
+    if stale:
+        db.commit()
+    return len(stale)
+
+
 def _claim(db) -> BulkItem | None:
+    recover_stale(db)
     item_id = db.scalar(select(BulkItem.id).where(BulkItem.queued.is_(True), BulkItem.status == "pending")
                         .order_by(BulkItem.id).limit(1))
     if not item_id:

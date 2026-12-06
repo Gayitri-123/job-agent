@@ -30,10 +30,36 @@ class Settings(BaseSettings):
     run_worker: bool = True
     worker_poll_seconds: float = 1.0
 
+    # Outgoing email for the job agent.
+    #   outbox   – nothing is sent; emails are stored and shown on the Agent page (default, safe for testing)
+    #   smtp     – sent through SMTP_* (the agency's own mailbox, e.g. Microsoft 365 or Google Workspace)
+    mail_mode: str = "outbox"
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_user: str | None = None
+    smtp_password: str | None = None
+    smtp_starttls: bool = True
+    mail_from: str | None = None          # e.g. "Job Agent Recruitment <applications@agency.co.uk>"
+    # If set, every email goes to this address instead of the real recipient (for testing with real SMTP).
+    # Redirected applications are never marked Applied.
+    mail_redirect_to: str | None = None
+    liveness_check: bool = True           # check a posting is still open before applying (network; never blocks on errors)
+    liveness_timeout: float = 6.0
+    run_agent_scheduler: bool = True      # daily agent run inside the API process
+
     # Authorised job feeds (optional)
     reed_api_key: str | None = None
     adzuna_app_id: str | None = None
     adzuna_app_key: str | None = None
+    jooble_api_key: str | None = None
+    careerjet_affid: str | None = None
+
+    # Optional first-boot bootstrap for fresh production deployments
+    seed_demo_on_startup: bool = False
+    bootstrap_admin_email: str | None = None
+    bootstrap_admin_password: str | None = None
+    bootstrap_admin_name: str = "AIMU Global Admin"
+    bootstrap_agency_name: str | None = None
 
 
 @lru_cache

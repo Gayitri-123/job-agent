@@ -7,8 +7,10 @@ import pytest
 
 _TMP = tempfile.mkdtemp(prefix="jobagent-test-")
 os.environ.setdefault("DATABASE_URL", f"sqlite:///{_TMP}/test.db")
-os.environ.update(STORAGE_DIR=f"{_TMP}/storage", RUN_WORKER="false",
-                  OPENAI_API_KEY="", SECRET_KEY="test-secret-0123456789abcdef0123456789abcdef")
+os.environ.update(STORAGE_DIR=f"{_TMP}/storage", RUN_WORKER="false", RUN_AGENT_SCHEDULER="false", MAIL_MODE="outbox",
+                  OPENAI_API_KEY="", LIVENESS_CHECK="false", SECRET_KEY="test-secret-0123456789abcdef0123456789abcdef",
+                  SEED_DEMO_ON_STARTUP="false", BOOTSTRAP_ADMIN_EMAIL="", BOOTSTRAP_ADMIN_PASSWORD="",
+                  BOOTSTRAP_AGENCY_NAME="", REED_API_KEY="", ADZUNA_APP_ID="", ADZUNA_APP_KEY="")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi.testclient import TestClient  # noqa: E402

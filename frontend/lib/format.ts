@@ -42,6 +42,29 @@ export const BULK_STATUS: Record<string, { label: string; tone: Tone }> = {
   failed: { label: "Failed", tone: "red" },
 };
 
+export const AGENT_STATUS: Record<string, { label: string; tone: Tone }> = {
+  awaiting_approval: { label: "Awaiting approval", tone: "amber" },
+  needs_human: { label: "Apply by hand", tone: "violet" },
+  applied: { label: "Applied", tone: "teal" },
+  test_sent: { label: "Sent (test mode)", tone: "blue" },
+  skipped: { label: "Skipped", tone: "slate" },
+  rejected: { label: "Rejected", tone: "slate" },
+  failed: { label: "Failed", tone: "red" },
+};
+
+export const ROUTE_LABEL: Record<string, string> = { email: "Email", ats: "Employer ATS", human: "Manual", none: "—" };
+
+export function sourceLabel(src?: string | null) {
+  if (!src) return "";
+  const m: Record<string, string> = { demo_feed: "Demo feed", reed: "Reed", adzuna: "Adzuna", jooble: "Jooble",
+    careerjet: "Careerjet", linkedin: "LinkedIn", indeed: "Indeed", indeedflex: "Indeed Flex",
+    totaljobs: "Totaljobs", "cv-library": "CV-Library", cvlibrary: "CV-Library", jobtoday: "Job Today",
+    adia: "Adia", stint: "Stint", coople: "Coople", manual: "Added by hand", findajob: "Find a Job (GOV.UK)",
+    nhsjobs: "NHS Jobs", jobsite: "Jobsite", monster: "Monster", glassdoor: "Glassdoor", guardian: "Guardian Jobs" };
+  if (src.startsWith("careers:")) return "Careers page";
+  return m[src] || src;
+}
+
 export type Tone = "slate" | "blue" | "teal" | "amber" | "green" | "red" | "violet" | "navy";
 
 export const splitList = (s: string) => s.split(",").map((x) => x.trim()).filter(Boolean);

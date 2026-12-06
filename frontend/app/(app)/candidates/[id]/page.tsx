@@ -6,10 +6,11 @@ import { Download, FileText, Mail, ShieldAlert, Sparkles, Star, Trash2, Upload }
 import { api, download } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { fmtDate, timeAgo } from "@/lib/format";
+import { AgentProfileCard } from "@/components/AgentProfileCard";
 import { CandidateDraft, CandidateForm, mergeParsed } from "@/components/CandidateForm";
 import { Badge, Button, Card, cx, Empty, ErrorBox, Input, Modal, PageHeader, ScoreBadge, Spinner, StatusBadge, Table, Td, Th, toast, useLoad } from "@/components/ui";
 
-const TABS = ["Profile", "Documents", "Applications", "History"] as const;
+const TABS = ["Profile", "Job Agent", "Documents", "Applications", "History"] as const;
 
 export default function CandidatePage() {
   const { id } = useParams<{ id: string }>();
@@ -107,6 +108,8 @@ export default function CandidatePage() {
           <div className="mt-6 flex justify-end"><Button onClick={save} loading={saving}>Save profile</Button></div>
         </Card>
       )}
+
+      {tab === "Job Agent" && <AgentProfileCard candidateId={c.id} />}
 
       {tab === "Documents" && (
         <div className="space-y-4">
