@@ -7,15 +7,7 @@ import { homeFor, useAuth } from "@/lib/auth";
 import { Check } from "@/components/CandidateForm";
 import { Button, ErrorBox, Field, Input, Select, cx } from "@/components/ui";
 
-const DEMO = [
-  { label: "Super Admin", email: "admin@jobagent.demo", pw: "Admin123!" },
-  { label: "Agency Manager", email: "manager@jobagent.demo", pw: "Manager123!" },
-  { label: "Executive", email: "aisha@jobagent.demo", pw: "Exec123!" },
-  { label: "Candidate", email: "oliver.bennett@example.com", pw: "Candidate123!" },
-];
-
 type AuthCfg = {
-  demo_accounts?: boolean;
   needs_setup?: boolean;
   allow_registration?: boolean;
   agency_name?: string;
@@ -180,18 +172,6 @@ export default function Login() {
                         Create an account
                       </button>
                     </p>
-                  )}
-                  {cfg.demo_accounts && (
-                    <div className="mt-8 rounded-xl border border-navy-100 bg-white p-4">
-                      <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-navy-500">Demo accounts</div>
-                      <div className="grid grid-cols-2 gap-2">
-                        {DEMO.map((d) => (
-                          <Button key={d.email} variant="secondary" size="sm" onClick={() => { setEmail(d.email); setPassword(d.pw); submitLogin(undefined, d.email, d.pw); }}>
-                            {d.label}
-                          </Button>
-                        ))}
-                      </div>
-                    </div>
                   )}
                 </>
               ) : (

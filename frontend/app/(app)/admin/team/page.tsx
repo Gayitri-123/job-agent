@@ -12,10 +12,10 @@ export default function Team() {
   const { data: users, reload } = useLoad(() => api.get("/users"), []);
   const { data: settings } = useLoad(() => api.get("/settings"), []);
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ full_name: "", email: "", role: "executive", password: "", daily_target: "" });
+  const [form, setForm] = useState({ full_name: "", email: "", role: "candidate", password: "", daily_target: "" });
   const [err, setErr] = useState<string | null>(null);
 
-  const canEdit = (u: any) => isSuper || u.role === "executive";
+  const canEdit = (u: any) => isSuper || (user?.role === "manager" && u.role === "executive");
 
   async function create(e: React.FormEvent) {
     e.preventDefault();
@@ -24,7 +24,7 @@ export default function Team() {
       await api.post("/users", { ...form, daily_target: form.daily_target ? Number(form.daily_target) : null });
       toast("User created");
       setOpen(false);
-      setForm({ full_name: "", email: "", role: "executive", password: "", daily_target: "" });
+      setForm({ full_name: "", email: "", role: "candidate", password: "", daily_target: "" });
       reload();
     } catch (e: any) { setErr(e.message); }
   }
@@ -84,6 +84,7 @@ export default function Team() {
           <Field label="Email"><Input required type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} /></Field>
           <Field label="Role">
             <Select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
+              <option value="candidate">Candidate (portal login)</option>
               <option value="executive">Executive</option>
               {isSuper && <><option value="manager">Agency Manager</option><option value="super_admin">Super Admin</option></>}
             </Select>

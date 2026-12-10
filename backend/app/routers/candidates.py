@@ -46,6 +46,7 @@ class CandidateIn(BaseModel):
     consent_applications: bool = False
     candidate_can_view_documents: bool = True
     approval_required: bool = False
+    portal_password: str | None = None
 
 
 class CandidatePatch(BaseModel):
@@ -122,8 +123,20 @@ def skill_facets(user: User = Depends(require_roles(*STAFF)), db: Session = Depe
 @router.post("")
 def create_candidate(body: CandidateIn, request: Request, user: User = Depends(require_roles(*STAFF)), db: Session = Depends(get_db)):
     data = body.model_dump()
+    portal_pw = (data.pop("portal_password", None) or "").strip() or None
+    data["email"] = (data["email"] or "").strip()
     if user.role == "executive":
         data["assigned_executive_id"] = user.id
+    if portal_pw:
+        if len(portal_pw) < 8:
+            raise HTTPException(400, "Password must be at least 8 characters")
+        em = data["email"].lower()
+        if db.scalar(select(User.id).where(func.lower(User.email) == em)):
+            raise HTTPException(409, "Email already has a user login")
+        u = User(email=em, full_name=data["full_name"], role="candidate", password_hash=hash_password(portal_pw), is_active=True)
+        db.add(u)
+        db.flush()
+        data["user_id"] = u.id
     c = Candidate(**data)
     if body.consent_processing or body.consent_applications:
         c.consent_recorded_at = utcnow()

@@ -320,7 +320,7 @@ class AppSetting(Base):
 
 DEFAULT_SETTINGS = {
     "daily_target": 100,
-    "agency_name": "Job Agent Recruitment",
+    "agency_name": "AIMU Global",
     "require_human_review": True,
     "allow_candidate_signup": True,
     "automation_enabled": False,
@@ -335,7 +335,7 @@ DEFAULT_SETTINGS = {
     "agent_daily_cap_per_candidate": 5,
     "agent_daily_cap_agency": 100,
     "agent_min_score": 60,             # minimum match score (0-100) before the agent prepares an application
-    "agent_sources": ["demo_feed"],    # demo_feed | reed | adzuna | company_boards
+    "agent_sources": ["nhsjobs", "company_boards"],  # real UK feeds by default
     # Employers whose careers pages the agent reads (public job-board APIs). Examples; replace with the agency's targets.
     "agent_company_boards": [
         {"provider": "greenhouse", "slug": "monzo", "name": "Monzo"},

@@ -172,6 +172,8 @@ def _parse_nhsjobs(xml_text: str, part_time: bool = False, limit: int = 20, serv
 
 def _demo_allowed() -> bool:
     s = get_settings()
+    if not (settings.enable_demo_feed or s.enable_demo_feed):
+        return False
     return (settings.environment != "production" and s.environment != "production") or settings.allow_demo_in_production or s.allow_demo_in_production
 
 

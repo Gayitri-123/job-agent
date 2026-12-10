@@ -627,3 +627,67 @@ def test_candidate_self_registration_and_cv_autofill(client, login):
     finally:
         client.cookies.clear()
         client.put("/api/settings", headers=login(ADMIN), json={"values": {"allow_candidate_signup": True}})
+
+
+def test_executive_creates_users_and_no_demo_feed_by_default(client, login, monkeypatch):
+    from app.config import get_settings
+    from app.services import integrations
+
+    aisha_h = login(AISHA)
+    tom_h = login(TOM)
+
+    # 1. Executive can list users, scoped to staff + only their own assigned candidates' portal accounts.
+    tom_cand_email = f"tom.cand.{uuid.uuid4().hex[:6]}@realclient.co.uk"
+    tom_cand = client.post("/api/candidates", headers=tom_h, json={
+        "full_name": "Tom Candidate", "email": tom_cand_email, "portal_password": "CandPass123!",
+    })
+    assert tom_cand.status_code == 200, tom_cand.text
+    users_for_aisha = client.get("/api/users", headers=aisha_h)
+    assert users_for_aisha.status_code == 200, users_for_aisha.text
+    assert all(u["email"] != tom_cand_email for u in users_for_aisha.json())
+
+    # 2. Executive can create an executive and a candidate via /api/users (auto-linked & assigned to Aisha).
+    new_exec_email = f"new.exec.{uuid.uuid4().hex[:6]}@aimuglobal.com"
+    r_ex = client.post("/api/users", headers=aisha_h, json={
+        "full_name": "New Exec", "email": new_exec_email, "role": "executive", "password": "ExecPass123!",
+    })
+    assert r_ex.status_code == 200, r_ex.text
+
+    new_cand_email = f"new.cand.{uuid.uuid4().hex[:6]}@realclient.co.uk"
+    r_ca = client.post("/api/users", headers=aisha_h, json={
+        "full_name": "New Portal Cand", "email": new_cand_email, "role": "candidate", "password": "CandPass123!",
+    })
+    assert r_ca.status_code == 200, r_ca.text
+
+    try:
+        r_login = client.post("/api/auth/login", json={"email": new_cand_email, "password": "CandPass123!"})
+        assert r_login.status_code == 200
+        me = client.get("/api/portal/me").json()
+        assert me["email"] == new_cand_email and "Aisha" in (me["assigned_executive_name"] or "")
+    finally:
+        client.cookies.clear()
+
+    # 3. Executive can also create a candidate with portal_password directly on /api/candidates.
+    direct_email = f"direct.cand.{uuid.uuid4().hex[:6]}@realclient.co.uk"
+    r_dir = client.post("/api/candidates", headers=aisha_h, json={
+        "full_name": "Direct Portal Cand", "email": direct_email, "portal_password": "DirectPass123!",
+    })
+    assert r_dir.status_code == 200, r_dir.text
+    try:
+        assert client.post("/api/auth/login", json={"email": direct_email, "password": "DirectPass123!"}).status_code == 200
+    finally:
+        client.cookies.clear()
+
+    # 4. Executive cannot create managers/super_admins or edit existing users.
+    assert client.post("/api/users", headers=aisha_h, json={
+        "full_name": "Nope", "email": "nope.mgr@aimuglobal.com", "role": "manager", "password": "ExecPass123!",
+    }).status_code == 403
+    assert client.post("/api/users", headers=aisha_h, json={
+        "full_name": "Nope", "email": "nope.adm@aimuglobal.com", "role": "super_admin", "password": "ExecPass123!",
+    }).status_code == 403
+    assert client.patch(f"/api/users/{r_ex.json()['id']}", headers=aisha_h, json={"is_active": False}).status_code == 403
+
+    # 5. demo_feed is disabled by default even in development when enable_demo_feed is False.
+    monkeypatch.setattr(integrations.settings, "enable_demo_feed", False)
+    monkeypatch.setattr(get_settings(), "enable_demo_feed", False)
+    assert "demo_feed" not in [f["id"] for f in integrations.feeds_status()]

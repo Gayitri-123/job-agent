@@ -4,7 +4,7 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
@@ -66,8 +66,10 @@ class LoginIn(BaseModel):
 @router.get("/auth/config")
 def auth_config(db: Session = Depends(get_db)):
     s = get_settings()
-    has_demo = s.environment != "production" and bool(
-        db.scalar(select(User.id).where(User.email == "admin@jobagent.demo", User.is_active.is_(True)))
+    has_demo = bool(
+        s.enable_demo_feed
+        and s.environment != "production"
+        and db.scalar(select(User.id).where(User.email == "admin@jobagent.demo", User.is_active.is_(True)))
     )
     has_admin = bool(db.scalar(select(User.id).where(User.role == "super_admin", User.is_active.is_(True))))
     can_register = bool(s.allow_registration and get_setting(db, "allow_candidate_signup") is not False)
@@ -233,8 +235,11 @@ class UserPatch(BaseModel):
 
 
 @router.get("/users")
-def list_users(role: str | None = None, user: User = Depends(require_roles("super_admin", "manager")), db: Session = Depends(get_db)):
+def list_users(role: str | None = None, user: User = Depends(require_roles("super_admin", "manager", "executive")), db: Session = Depends(get_db)):
     q = select(User).order_by(User.role, User.full_name)
+    if user.role == "executive":
+        my_uids = select(Candidate.user_id).where(Candidate.assigned_executive_id == user.id, Candidate.user_id.is_not(None))
+        q = q.where(or_(User.role != "candidate", User.id.in_(my_uids)))
     if role:
         q = q.where(User.role == role)
     return [user_out(u) for u in db.scalars(q)]
@@ -246,19 +251,47 @@ def list_executives(user: User = Depends(require_roles("super_admin", "manager",
 
 
 @router.post("/users")
-def create_user(body: UserIn, request: Request, user: User = Depends(require_roles("super_admin", "manager")), db: Session = Depends(get_db)):
+def create_user(body: UserIn, request: Request, user: User = Depends(require_roles("super_admin", "manager", "executive")), db: Session = Depends(get_db)):
     if body.role not in ROLES:
         raise HTTPException(400, "Invalid role")
-    if user.role == "manager" and body.role not in ("executive", "candidate"):
-        raise HTTPException(403, "Managers can only create executives and candidates")
+    if user.role in ("manager", "executive") and body.role not in ("executive", "candidate"):
+        raise HTTPException(403, "You can only create executive and candidate accounts")
+    full_name = (body.full_name or "").strip()
+    if len(full_name) < 2 or len(full_name) > 200:
+        raise HTTPException(400, "Enter a full name")
+    em = _valid_real_email(body.email)
     if len(body.password) < 8:
         raise HTTPException(400, "Password must be at least 8 characters")
-    if db.scalar(select(User).where(func.lower(User.email) == body.email.lower())):
+    if db.scalar(select(User).where(func.lower(User.email) == em)):
         raise HTTPException(409, "Email already exists")
-    u = User(email=body.email.lower(), full_name=body.full_name, role=body.role, password_hash=hash_password(body.password),
-             daily_target=body.daily_target)
+    existing_cand = db.scalar(select(Candidate).where(func.lower(Candidate.email) == em)) if body.role == "candidate" else None
+    if existing_cand:
+        if existing_cand.user_id:
+            raise HTTPException(409, "Candidate already has a portal login")
+        if user.role == "executive" and existing_cand.assigned_executive_id not in (None, user.id):
+            raise HTTPException(409, "A candidate with this email is assigned to another executive")
+    u = User(email=em, full_name=full_name, role=body.role, password_hash=hash_password(body.password),
+             daily_target=body.daily_target if body.role == "executive" else None, is_active=True)
     db.add(u)
     db.flush()
+    if body.role == "candidate":
+        if existing_cand:
+            existing_cand.user_id = u.id
+            if user.role == "executive" and existing_cand.assigned_executive_id is None:
+                existing_cand.assigned_executive_id = user.id
+        else:
+            db.add(Candidate(
+                full_name=full_name,
+                email=em,
+                status="active",
+                assigned_executive_id=user.id if user.role == "executive" else None,
+                user_id=u.id,
+                consent_processing=True,
+                consent_applications=False,
+                consent_recorded_at=utcnow(),
+                candidate_can_view_documents=True,
+            ))
+            db.flush()
     audit(db, user.id, "user.created", "user", u.id, f"{u.full_name} ({u.role})", ip=client_ip(request))
     db.commit()
     return user_out(u)

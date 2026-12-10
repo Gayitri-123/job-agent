@@ -59,7 +59,8 @@ class Settings(BaseSettings):
 
     # Optional first-boot bootstrap for fresh production deployments
     seed_demo_on_startup: bool = False
-    purge_demo_data: bool = False
+    purge_demo_data: bool = True
+    enable_demo_feed: bool = False
     allow_demo_in_production: bool = False
     allow_registration: bool = True
     bootstrap_admin_email: str | None = None

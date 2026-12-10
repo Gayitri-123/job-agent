@@ -36,9 +36,9 @@ def _tasks(client, h, cid):
 @pytest.fixture(autouse=True)
 def _reset(client, login):
     _settings(client, login, agent_enabled=True, agent_mode="approve", agent_min_score=40, automation_enabled=False,
-              agent_daily_cap_per_candidate=5, agent_daily_cap_agency=100)
+              agent_daily_cap_per_candidate=5, agent_daily_cap_agency=100, agent_sources=["demo_feed"])
     yield
-    _settings(client, login, agent_enabled=False, agent_mode="approve", automation_enabled=False)
+    _settings(client, login, agent_enabled=False, agent_mode="approve", automation_enabled=False, agent_sources=["demo_feed"])
 
 
 def test_find_apply_email():

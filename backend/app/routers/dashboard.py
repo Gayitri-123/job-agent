@@ -212,7 +212,7 @@ def get_settings_(user: User = Depends(require_roles(*STAFF)), db: Session = Dep
     for s in db.scalars(select(AppSetting)):
         out[s.key] = s.value
     cfg = get_settings()
-    if cfg.environment == "production" and not cfg.allow_demo_in_production:
+    if not integrations._demo_allowed():
         out["agent_sources"] = [s for s in (out.get("agent_sources") or []) if s != "demo_feed"]
     out["_runtime"] = {"ai_engine": AIService(None).engine, "openai_configured": bool(cfg.openai_api_key),
                        "database": cfg.database_url.split(":")[0], "worker_in_process": cfg.run_worker}

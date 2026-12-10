@@ -7,7 +7,7 @@ import { api } from "@/lib/api";
 import { isManager, useAuth } from "@/lib/auth";
 import { timeAgo } from "@/lib/format";
 import { blankCandidate, CandidateDraft, CandidateForm, mergeParsed } from "@/components/CandidateForm";
-import { Badge, Button, Card, Empty, ErrorBox, Input, Modal, PageHeader, Select, Spinner, Table, Td, Th, toast, useLoad } from "@/components/ui";
+import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner, Table, Td, Th, toast, useLoad } from "@/components/ui";
 
 export default function Candidates() {
   const { user } = useAuth();
@@ -108,6 +108,7 @@ function NewCandidate({ open, onClose, onCreated, execs, mgr }: { open: boolean;
   const [draft, setDraft] = useState<CandidateDraft>({ ...blankCandidate });
   const [files, setFiles] = useState<FileList | null>(null);
   const [execId, setExecId] = useState("");
+  const [portalPw, setPortalPw] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [formKey, setFormKey] = useState(0);
@@ -118,7 +119,7 @@ function NewCandidate({ open, onClose, onCreated, execs, mgr }: { open: boolean;
     setBusy(true);
     setErr(null);
     try {
-      const c = await api.post("/candidates", { ...draft, assigned_executive_id: mgr ? (execId ? Number(execId) : null) : undefined });
+      const c = await api.post("/candidates", { ...draft, portal_password: portalPw || null, assigned_executive_id: mgr ? (execId ? Number(execId) : null) : undefined });
       if (files?.length) {
         const fd = new FormData();
         Array.from(files).forEach((f) => fd.append("files", f));
@@ -130,6 +131,7 @@ function NewCandidate({ open, onClose, onCreated, execs, mgr }: { open: boolean;
       }
       toast("Candidate created");
       setDraft({ ...blankCandidate });
+      setPortalPw("");
       setFormKey(formKey + 1);
       onCreated(c.id);
     } catch (e: any) {
@@ -153,6 +155,9 @@ function NewCandidate({ open, onClose, onCreated, execs, mgr }: { open: boolean;
             {execs.map((x) => <option key={x.id} value={x.id}>Assign to {x.full_name}</option>)}
           </Select>
         )}
+        <Field label="Candidate login password (optional)" hint="Set an 8+ character password to create their email & password portal login immediately, or leave blank.">
+          <Input type="password" minLength={8} value={portalPw} onChange={(e) => setPortalPw(e.target.value)} placeholder="Optional portal password (8+ characters)" />
+        </Field>
         <CandidateForm key={formKey} value={draft} onChange={setDraft} />
         <ErrorBox error={err} />
         <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Cancel</Button><Button type="submit" loading={busy}>Create candidate</Button></div>

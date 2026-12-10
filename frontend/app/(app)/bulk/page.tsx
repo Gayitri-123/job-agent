@@ -10,29 +10,6 @@ import { Badge, Button, Card, cx, Empty, ErrorBox, Field, Input, PageHeader, Sel
 
 type Row = { title: string; company: string; description: string; url?: string | null; job_reference?: string | null; location?: string | null; salary?: string | null; candidate_id?: number | null; source?: string; _scores?: any[] };
 
-const SAMPLE = `Title: Reporting Analyst
-Company: Kestrel Analytics
-Location: Leeds
-URL: https://careers.example.org/kestrel/ra-221
-Ref: KA-221
-We need a Reporting Analyst.
-Essential:
-- SQL
-- Excel
-- Power BI
-Desirable:
-- Python
----
-Title: Payroll Assistant
-Company: Pennine Accountancy
-Location: Manchester
-Ref: PA-77
-Requirements:
-- Payroll
-- Sage
-- Advanced Excel
-- AAT`;
-
 export default function Bulk() {
   const router = useRouter();
   const { data: batches, loading } = useLoad(() => api.get("/bulk/batches"), []);
@@ -102,7 +79,6 @@ export default function Bulk() {
                 <Textarea rows={10} value={text} onChange={(e) => setText(e.target.value)} placeholder={"Separate jobs with a line containing ---\nOptional header lines: Title:, Company:, Location:, URL:, Ref:, Salary:"} className="font-mono text-xs" />
                 <div className="mt-2 flex gap-2">
                   <Button onClick={parseText} loading={busy === "parse"} disabled={!text.trim()}>Split into jobs</Button>
-                  <Button variant="ghost" onClick={() => setText(SAMPLE)}>Insert example</Button>
                 </div>
               </>
             )}

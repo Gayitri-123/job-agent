@@ -22,7 +22,7 @@ const NAV: NavItem[] = [
   { href: "/applications", label: "Applications", icon: ClipboardList, roles: STAFF },
   { href: "/insights", label: "Insights", icon: LineChart, roles: STAFF },
   { href: "/jobs", label: "Jobs", icon: Briefcase, roles: STAFF },
-  { href: "/admin/team", label: "Team & assignment", icon: UsersRound, roles: MGR },
+  { href: "/admin/team", label: "Team & users", icon: UsersRound, roles: STAFF },
   { href: "/admin/audit", label: "Audit log", icon: ScrollText, roles: MGR },
   { href: "/admin/settings", label: "Settings", icon: Settings, roles: ["super_admin"] },
 ];
