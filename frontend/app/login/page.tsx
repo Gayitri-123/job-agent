@@ -1,7 +1,8 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Plane, ShieldCheck } from "lucide-react";
+import { api } from "@/lib/api";
 import { homeFor, useAuth } from "@/lib/auth";
 import { Button, ErrorBox, Field, Input } from "@/components/ui";
 
@@ -19,6 +20,11 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showDemo, setShowDemo] = useState(false);
+
+  useEffect(() => {
+    api.get<{ demo_accounts?: boolean }>("/auth/config").then((c) => setShowDemo(!!c?.demo_accounts)).catch(() => {});
+  }, []);
 
   async function submit(e?: React.FormEvent, em = email, pw = password) {
     e?.preventDefault();
@@ -57,16 +63,18 @@ export default function Login() {
             <ErrorBox error={error} />
             <Button type="submit" className="w-full" loading={busy}>Sign in</Button>
           </form>
-          <div className="mt-8 rounded-xl border border-navy-100 bg-white p-4">
-            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-navy-500">Demo accounts</div>
-            <div className="grid grid-cols-2 gap-2">
-              {DEMO.map((d) => (
-                <Button key={d.email} variant="secondary" size="sm" onClick={() => { setEmail(d.email); setPassword(d.pw); submit(undefined, d.email, d.pw); }}>
-                  {d.label}
-                </Button>
-              ))}
+          {showDemo && (
+            <div className="mt-8 rounded-xl border border-navy-100 bg-white p-4">
+              <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-navy-500">Demo accounts</div>
+              <div className="grid grid-cols-2 gap-2">
+                {DEMO.map((d) => (
+                  <Button key={d.email} variant="secondary" size="sm" onClick={() => { setEmail(d.email); setPassword(d.pw); submit(undefined, d.email, d.pw); }}>
+                    {d.label}
+                  </Button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </div>

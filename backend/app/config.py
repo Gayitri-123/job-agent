@@ -26,6 +26,8 @@ class Settings(BaseSettings):
     openai_price_out: float = 0.60
 
     storage_dir: str = "./storage"
+    storage_backend: str = "auto"         # auto (disk + DB backup) | disk | db
+    redact_pii_for_ai: bool = True        # strip direct identifiers before sending to cloud AI providers
     cors_origins: str = "http://localhost:3010,http://127.0.0.1:3010"
     run_worker: bool = True
     worker_poll_seconds: float = 1.0
@@ -53,11 +55,15 @@ class Settings(BaseSettings):
     adzuna_app_key: str | None = None
     jooble_api_key: str | None = None
     careerjet_affid: str | None = None
+    careerjet_user_ip: str = "81.2.69.142"
 
     # Optional first-boot bootstrap for fresh production deployments
     seed_demo_on_startup: bool = False
+    purge_demo_data: bool = False
+    allow_demo_in_production: bool = False
     bootstrap_admin_email: str | None = None
     bootstrap_admin_password: str | None = None
+    bootstrap_force_password_reset: bool = False
     bootstrap_admin_name: str = "AIMU Global Admin"
     bootstrap_agency_name: str | None = None
 

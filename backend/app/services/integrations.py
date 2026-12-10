@@ -94,6 +94,8 @@ def _reed_full_description(job_id: int | str | None, snippet: str, api_key: str)
 
 def _parse_findajob(html_text: str, part_time: bool = False, limit: int = 20) -> list[dict]:
     """Parse UK government DWP Find a Job search results page."""
+    if "Sorry, there is a problem with the service" in html_text or "service is unavailable" in html_text.lower():
+        raise RuntimeError("GOV.UK Find a Job service is temporarily unavailable")
     from .company_boards import html_to_text
     out = []
     # Match each search result block on findajob.dwp.gov.uk
@@ -124,7 +126,7 @@ def _parse_findajob(html_text: str, part_time: bool = False, limit: int = 20) ->
     return out
 
 
-def _parse_nhsjobs(xml_text: str, part_time: bool = False, limit: int = 20) -> list[dict]:
+def _parse_nhsjobs(xml_text: str, part_time: bool = False, limit: int = 20, server_filtered_part_time: bool = False) -> list[dict]:
     """Parse NHS Jobs (England & Wales) official search XML/JSON or RSS feed."""
     import xml.etree.ElementTree as ET
     from .company_boards import html_to_text
@@ -145,14 +147,21 @@ def _parse_nhsjobs(xml_text: str, part_time: bool = False, limit: int = 20) -> l
         if not title:
             continue
         company = html_to_text(val("employer", "employerName", "author")) or "NHS"
-        loc = html_to_text(val("location", "employerLocation")) or "UK"
+        nested_locs = [html_to_text(el.text) for el in it.findall(".//location") if el.text and el.text.strip()]
+        loc = "; ".join(dict.fromkeys(l for l in nested_locs if l)) or html_to_text(val("location", "employerLocation")) or "UK"
         salary = html_to_text(val("salary", "salaryText")) or None
         url = val("url", "link", "jobUrl")
-        ref = val("id", "jobReference", "guid") or (url.rsplit("/", 1)[-1] if url else "")
+        ref = val("id", "reference", "jobReference", "guid") or (url.rsplit("/", 1)[-1] if url else "")
         desc = html_to_text(val("description", "jobSummary", "summary")) or title
         pattern = val("workingPattern", "contractType")
-        if part_time and "part" not in (title + " " + desc + " " + pattern).lower():
-            continue
+        has_pt_word = "part" in (title + " " + desc + " " + pattern).lower()
+        if part_time:
+            if pattern and not has_pt_word:
+                continue
+            if not pattern and not server_filtered_part_time and not has_pt_word:
+                continue
+            if not has_pt_word:
+                desc = f"{desc}\n\nWorking pattern: Part-time"
         out.append({"title": title, "company": company, "location": loc, "salary": salary,
                     "job_reference": f"NHS-{ref}" if ref and not str(ref).startswith("NHS-") else (ref or None),
                     "url": url, "description": desc, "source": "nhsjobs"})
@@ -161,8 +170,14 @@ def _parse_nhsjobs(xml_text: str, part_time: bool = False, limit: int = 20) -> l
     return out
 
 
+def _demo_allowed() -> bool:
+    s = get_settings()
+    return (settings.environment != "production" and s.environment != "production") or settings.allow_demo_in_production or s.allow_demo_in_production
+
+
 def search_feed(source: str, keywords: str, location: str = "", limit: int = 20, part_time: bool = False,
-                boards: list[dict] | None = None, errors: list[str] | None = None) -> list[dict]:
+                boards: list[dict] | None = None, errors: list[str] | None = None,
+                user_ip: str | None = None) -> list[dict]:
     """UK jobs only: Reed is UK-only, Adzuna/Jooble/Careerjet are queried on their UK endpoints,
     Find a Job (GOV.UK) and NHS Jobs are official UK public services, and careers pages are filtered to UK roles."""
     if source == "company_boards":
@@ -171,6 +186,8 @@ def search_feed(source: str, keywords: str, location: str = "", limit: int = 20,
             raise RuntimeError("No employers' careers pages added yet (Settings → Job Agent)")
         return company_boards.search(boards, keywords, location, part_time, limit, errors)
     if source == "demo_feed":
+        if not _demo_allowed():
+            raise RuntimeError("Demo feed is disabled in production")
         kw = keywords.lower().split()
         res = [j for j in DEMO_FEED if not kw or any(k in (j["title"] + " " + j["description"]).lower() for k in kw)]
         if part_time:
@@ -190,6 +207,8 @@ def search_feed(source: str, keywords: str, location: str = "", limit: int = 20,
         for j in r.json().get("results", [])[:limit]:
             jid = j.get("jobId")
             desc = _reed_full_description(jid, j.get("jobDescription") or "", settings.reed_api_key)
+            if (part_time or j.get("partTime")) and "part" not in (j.get("jobTitle", "") + " " + desc).lower():
+                desc = f"{desc}\n\nEmployment type: Part-time".strip()
             out.append({"title": j.get("jobTitle"), "company": j.get("employerName"), "location": j.get("locationName"),
                         "salary": f"£{j['minimumSalary']:,.0f} - £{j['maximumSalary']:,.0f}" if j.get("minimumSalary") and j.get("maximumSalary") else None,
                         "job_reference": str(jid), "url": j.get("jobUrl"), "description": desc,
@@ -210,20 +229,22 @@ def search_feed(source: str, keywords: str, location: str = "", limit: int = 20,
     if source == "findajob":
         params = {"q": f"{keywords} part time".strip() if part_time else keywords, "w": location or "UK"}
         r = httpx.get("https://findajob.dwp.gov.uk/search", params=params,
-                      headers={"User-Agent": "JobAgent/1.0 (+UK recruitment assistant)"}, timeout=20, follow_redirects=True)
+                      headers={"User-Agent": "JobAgent/1.0 (+UK recruitment assistant)",
+                               "Accept": "text/html,application/xhtml+xml"},
+                      timeout=12, follow_redirects=True)
         r.raise_for_status()
         return _parse_findajob(r.text, part_time=part_time, limit=limit)
     if source == "nhsjobs":
-        params = {"keyword": keywords, "location": location, "xml": "true"}
+        params = {"keyword": keywords, "location": location}
         if part_time:
             params["workingPattern"] = "part-time"
-        r = httpx.get("https://www.jobs.nhs.uk/candidate/search/results", params=params,
+        r = httpx.get("https://www.jobs.nhs.uk/api/v1/search_xml", params=params,
                       headers={"User-Agent": "JobAgent/1.0 (+UK recruitment assistant)"}, timeout=20, follow_redirects=True)
-        if r.status_code >= 400:
-            r = httpx.get("https://www.jobs.nhs.uk/api/v1/search_xml", params=params,
+        if r.status_code >= 400 or "<" not in r.text[:100] or "<html" in r.text[:300].lower():
+            r = httpx.get("https://www.jobs.nhs.uk/candidate/search/results", params={**params, "xml": "true"},
                           headers={"User-Agent": "JobAgent/1.0 (+UK recruitment assistant)"}, timeout=20, follow_redirects=True)
         r.raise_for_status()
-        return _parse_nhsjobs(r.text, part_time=part_time, limit=limit)
+        return _parse_nhsjobs(r.text, part_time=part_time, limit=limit, server_filtered_part_time=part_time)
     if source == "jooble":
         if not settings.jooble_api_key:
             raise RuntimeError("JOOBLE_API_KEY not configured")
@@ -243,7 +264,8 @@ def search_feed(source: str, keywords: str, location: str = "", limit: int = 20,
             raise RuntimeError("CAREERJET_AFFID not configured")
         from .company_boards import html_to_text
         params = {"locale_code": "en_GB", "affid": settings.careerjet_affid, "keywords": keywords,
-                  "location": location or "UK", "pagesize": limit, "user_ip": "127.0.0.1", "user_agent": "JobAgent/1.0"}
+                  "location": location or "UK", "pagesize": limit,
+                  "user_ip": user_ip or settings.careerjet_user_ip, "user_agent": "JobAgent/1.0"}
         if part_time:
             params["contractperiod"] = "p"
         r = httpx.get("https://public.api.careerjet.net/search", params=params, timeout=20)
@@ -257,8 +279,10 @@ def search_feed(source: str, keywords: str, location: str = "", limit: int = 20,
 
 
 def feeds_status() -> list[dict]:
-    return [
-        {"id": "demo_feed", "name": "Demo feed (sample UK jobs)", "configured": True},
+    feeds = []
+    if _demo_allowed():
+        feeds.append({"id": "demo_feed", "name": "Demo feed (sample UK jobs)", "configured": True})
+    feeds.extend([
         {"id": "reed", "name": "Reed.co.uk Jobseeker API (free key)", "configured": bool(settings.reed_api_key)},
         {"id": "adzuna", "name": "Adzuna UK API (free key; aggregates Totaljobs, CV-Library & UK boards)", "configured": bool(settings.adzuna_app_id and settings.adzuna_app_key)},
         {"id": "findajob", "name": "GOV.UK Find a Job (official DWP UK feed — no key needed)", "configured": True},
@@ -266,7 +290,8 @@ def feeds_status() -> list[dict]:
         {"id": "company_boards", "name": "Employers' careers pages (UK roles — no key needed)", "configured": True},
         {"id": "jooble", "name": "Jooble UK API (free key; aggregates UK job boards)", "configured": bool(settings.jooble_api_key)},
         {"id": "careerjet", "name": "Careerjet UK API (free key; aggregates UK job boards)", "configured": bool(settings.careerjet_affid)},
-    ]
+    ])
+    return feeds
 
 
 # ------------------------------------------------------------------ application channels

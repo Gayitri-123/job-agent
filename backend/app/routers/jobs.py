@@ -83,13 +83,15 @@ class FeedSearch(BaseModel):
     source: str = "demo_feed"
     keywords: str = ""
     location: str = ""
+    part_time: bool = False
 
 
 @router.post("/feeds/search")
-def feed_search(body: FeedSearch, user: User = Depends(require_roles(*STAFF)), db: Session = Depends(get_db)):
+def feed_search(body: FeedSearch, request: Request, user: User = Depends(require_roles(*STAFF)), db: Session = Depends(get_db)):
     try:
         boards = get_setting(db, "agent_company_boards") or [] if body.source == "company_boards" else None
-        return integrations.search_feed(body.source, body.keywords, body.location, boards=boards)
+        return integrations.search_feed(body.source, body.keywords, body.location, part_time=body.part_time,
+                                        boards=boards, user_ip=client_ip(request))
     except RuntimeError as e:
         raise HTTPException(400, str(e))
     except Exception as e:

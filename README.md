@@ -67,7 +67,7 @@ The agent runs once a day (at `agent_run_hour`, UK time) and on demand (**Run no
 |---|---|---|
 | GOV.UK Find a Job | Official DWP UK public job service (`findajob.dwp.gov.uk`) | Nothing (no key needed) |
 | NHS Jobs | Official NHS England & Wales job service (`jobs.nhs.uk`) | Nothing (no key needed) |
-| Employers' careers pages | Public job-board APIs of Greenhouse, Lever, Ashby, Workable, SmartRecruiters and Recruitee (`services/company_boards.py`). Pre-configured with UK employers (Monzo, Deliveroo, Starling Bank, GoCardless, Skyscanner, Checkout.com, Octopus Energy, ClearBank, Wayve, Synthesia, Multiverse, Bosch, Wise) and customizable in Settings → Job Agent; non-UK roles are filtered out | Nothing (no key needed) |
+| Employers' careers pages | Public job-board APIs of Greenhouse, Lever, Ashby, Workable, SmartRecruiters and Recruitee (`services/company_boards.py`). Pre-configured with UK employers (Monzo, Deliveroo, Starling Bank, GoCardless, Tide, Canonical, Wayve, Synthesia, Multiverse, OakNorth, incident.io, Marshmallow, Bosch, Wise) and customizable in Settings → Job Agent; non-UK roles are filtered out | Nothing (no key needed) |
 | Reed.co.uk | Official Jobseeker API (fetches full job descriptions via `/jobs/{id}`) | `REED_API_KEY` (free developer key) |
 | Adzuna UK | Official UK API (aggregates hundreds of thousands of UK jobs across boards including Totaljobs & CV-Library syndicated listings) | `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` (free tier) |
 | Jooble UK | Official UK Aggregator API (`gb.jooble.org`) | `JOOBLE_API_KEY` (free key) |

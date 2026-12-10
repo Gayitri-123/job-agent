@@ -10,8 +10,11 @@
 8  skill_gaps          – recurring missing skills across a candidate's evaluated jobs
 Every check returns plain data; callers decide whether to block or just warn.
 """
+import ipaddress
 import re
+import socket
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections import Counter
 from datetime import timedelta
@@ -51,12 +54,36 @@ def check_liveness(url: str | None, source: str | None = None, fetch=None) -> di
     return {"status": "live", "reason": f"HTTP {status}"} if status < 400 else {"status": "unknown", "reason": f"HTTP {status}"}
 
 
-def _fetch(url: str) -> tuple[int, str]:
-    if not url.lower().startswith(("http://", "https://")):
+def _assert_public_url(url: str) -> None:
+    u = urllib.parse.urlparse(url)
+    if u.scheme.lower() not in ("http", "https") or not u.hostname:
         raise ValueError("not http(s)")
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (JobAgent liveness check)"})
+    host = u.hostname.lower().rstrip(".")
+    if host == "localhost" or host.endswith((".local", ".internal", ".localhost")):
+        raise ValueError("non-public host blocked")
+    ips: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
     try:
-        with urllib.request.urlopen(req, timeout=settings.liveness_timeout) as r:
+        ips.append(ipaddress.ip_address(host))
+    except ValueError:
+        for info in socket.getaddrinfo(host, None):
+            ips.append(ipaddress.ip_address(info[4][0].split("%", 1)[0]))
+    for ip in ips:
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
+            raise ValueError("non-public host blocked")
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _assert_public_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _fetch(url: str) -> tuple[int, str]:
+    _assert_public_url(url)
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (JobAgent liveness check)"})
+    opener = urllib.request.build_opener(_SafeRedirectHandler)
+    try:
+        with opener.open(req, timeout=settings.liveness_timeout) as r:
             return r.status, r.read(60000).decode("utf-8", "ignore")
     except urllib.error.HTTPError as e:
         return e.code, ""

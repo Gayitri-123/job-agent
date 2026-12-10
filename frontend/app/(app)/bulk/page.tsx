@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ClipboardPaste, FileSpreadsheet, Rss, Trash2, Wand2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { BULK_STATUS, fmtDate } from "@/lib/format";
@@ -41,7 +41,15 @@ export default function Bulk() {
   const { data: feeds } = useLoad(() => api.get("/jobs/feeds"), []);
   const [mode, setMode] = useState<"paste" | "csv" | "feed">("paste");
   const [text, setText] = useState("");
-  const [feed, setFeed] = useState({ source: "demo_feed", keywords: "", location: "" });
+  const [feed, setFeed] = useState({ source: "company_boards", keywords: "", location: "", part_time: false });
+  useEffect(() => {
+    const list = feeds as any[] | null;
+    if (!list?.length) return;
+    if (!list.some((f) => f.id === feed.source && f.configured)) {
+      const first = list.find((f) => f.configured);
+      if (first) setFeed((prev) => ({ ...prev, source: first.id }));
+    }
+  }, [feeds, feed.source]);
   const [rows, setRows] = useState<Row[]>([]);
   const [name, setName] = useState(`Batch ${new Date().toLocaleDateString("en-GB")}`);
   const [template, setTemplate] = useState("ats");
@@ -105,13 +113,16 @@ export default function Bulk() {
               </div>
             )}
             {mode === "feed" && (
-              <div className="grid gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]">
-                <Select value={feed.source} onChange={(e) => setFeed({ ...feed, source: e.target.value })}>
-                  {(feeds as any[] | null)?.map((f) => <option key={f.id} value={f.id} disabled={!f.configured}>{f.name}{f.configured ? "" : " (API key not configured)"}</option>)}
-                </Select>
-                <Input placeholder="Keywords" value={feed.keywords} onChange={(e) => setFeed({ ...feed, keywords: e.target.value })} />
-                <Input placeholder="Location" value={feed.location} onChange={(e) => setFeed({ ...feed, location: e.target.value })} />
-                <Button onClick={searchFeed} loading={busy === "parse"}>Import</Button>
+              <div>
+                <div className="grid gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]">
+                  <Select value={feed.source} onChange={(e) => setFeed({ ...feed, source: e.target.value })}>
+                    {(feeds as any[] | null)?.map((f) => <option key={f.id} value={f.id} disabled={!f.configured}>{f.name}{f.configured ? "" : " (API key not configured)"}</option>)}
+                  </Select>
+                  <Input placeholder="Keywords" value={feed.keywords} onChange={(e) => setFeed({ ...feed, keywords: e.target.value })} />
+                  <Input placeholder="Location" value={feed.location} onChange={(e) => setFeed({ ...feed, location: e.target.value })} />
+                  <Button onClick={searchFeed} loading={busy === "parse"}>Import</Button>
+                </div>
+                <div className="mt-2"><Check label="Part-time roles only" checked={feed.part_time} onChange={(v) => setFeed({ ...feed, part_time: v })} /></div>
               </div>
             )}
             {warn.length > 0 && <ul className="mt-2 list-disc pl-5 text-xs text-amber-800">{warn.map((w) => <li key={w}>{w}</li>)}</ul>}

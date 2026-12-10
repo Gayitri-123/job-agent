@@ -94,7 +94,10 @@ def title_matches(title: str, keywords: str) -> bool:
 
 
 def _part_time(*texts: str | None) -> bool:
-    return any(re.search(r"part[\s-]?time|parttime", t or "", re.I) for t in texts)
+    joined = " ".join(t for t in texts if t)
+    if not re.search(r"\bpart[\s-]?time\b|\bparttime\b", joined, re.I):
+        return False
+    return not re.search(r"\b(no|not|cannot offer|unable to offer)\s+part[\s-]?time\b", joined, re.I)
 
 
 # ------------------------------------------------------------------ providers
@@ -111,9 +114,11 @@ def _greenhouse(slug: str) -> list[dict]:
     out = []
     for j in d.get("jobs", []):
         loc = (j.get("location") or {}).get("name") or ""
+        desc = html_to_text(j.get("content"))
+        meta_txt = " ".join(str(m.get("value") or "") for m in (j.get("metadata") or []) if isinstance(m, dict))
         out.append({"title": j.get("title"), "company": j.get("company_name") or slug, "location": loc, "country": None,
-                    "description": html_to_text(j.get("content")), "url": j.get("absolute_url"),
-                    "job_reference": f"GH-{j.get('id')}", "part_time": _part_time(j.get("title"))})
+                    "description": desc, "url": j.get("absolute_url"),
+                    "job_reference": f"GH-{j.get('id')}", "part_time": _part_time(j.get("title"), desc, meta_txt)})
     return out
 
 
@@ -188,11 +193,12 @@ def _recruitee(slug: str) -> list[dict]:
     out = []
     for j in d.get("offers", []):
         loc = j.get("location") or j.get("city") or ""
+        desc = html_to_text((j.get("description") or "") + "\n\n" + (j.get("requirements") or ""))
         out.append({"title": j.get("title"), "company": j.get("company_name") or slug, "location": loc,
                     "country": j.get("country_code") or j.get("country"),
-                    "description": html_to_text((j.get("description") or "") + "\n\n" + (j.get("requirements") or "")),
+                    "description": desc,
                     "url": j.get("careers_url"), "job_reference": f"RC-{j.get('id')}",
-                    "part_time": _part_time(j.get("title"), j.get("employment_type_code"))})
+                    "part_time": _part_time(j.get("title"), j.get("employment_type_code"), desc)})
     return out
 
 

@@ -25,6 +25,9 @@ async function proxy(req: NextRequest, { params }: { params: { path: string[] } 
       headers.set(key, value);
     }
   });
+  if (!headers.has("x-forwarded-for") && req.ip) {
+    headers.set("x-forwarded-for", req.ip);
+  }
 
   let body: BodyInit | undefined;
   if (req.method !== "GET" && req.method !== "HEAD") {
@@ -41,12 +44,19 @@ async function proxy(req: NextRequest, { params }: { params: { path: string[] } 
   });
 
   const resHeaders = new Headers();
+  const hasGetSetCookie = typeof (upstream.headers as any).getSetCookie === "function";
   upstream.headers.forEach((value, key) => {
     const k = key.toLowerCase();
+    if (hasGetSetCookie && k === "set-cookie") return;
     if (!HOP_BY_HOP.has(k) && k !== "content-encoding") {
-      resHeaders.set(key, value);
+      resHeaders.append(key, value);
     }
   });
+  if (hasGetSetCookie) {
+    for (const c of (upstream.headers as any).getSetCookie() as string[]) {
+      resHeaders.append("set-cookie", c);
+    }
+  }
 
   return new Response(upstream.status === 204 ? null : upstream.body, {
     status: upstream.status,

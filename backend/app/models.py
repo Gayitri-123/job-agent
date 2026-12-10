@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, func
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -304,6 +304,14 @@ class ApplicationReply(TimestampMixin, Base):
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
 
 
+class StoredBlob(Base):
+    """DB mirror for encrypted uploaded files so ephemeral container filesystems never lose CVs or evidence."""
+    __tablename__ = "stored_blobs"
+    path: Mapped[str] = mapped_column(String(500), primary_key=True)
+    data: Mapped[bytes] = mapped_column(LargeBinary)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
 class AppSetting(Base):
     __tablename__ = "app_settings"
     key: Mapped[str] = mapped_column(String(80), primary_key=True)
@@ -331,15 +339,16 @@ DEFAULT_SETTINGS = {
     "agent_company_boards": [
         {"provider": "greenhouse", "slug": "monzo", "name": "Monzo"},
         {"provider": "greenhouse", "slug": "deliveroo", "name": "Deliveroo"},
-        {"provider": "greenhouse", "slug": "starlingbank", "name": "Starling Bank"},
+        {"provider": "workable", "slug": "starling-bank", "name": "Starling Bank"},
         {"provider": "greenhouse", "slug": "gocardless", "name": "GoCardless"},
-        {"provider": "greenhouse", "slug": "skyscanner", "name": "Skyscanner"},
-        {"provider": "greenhouse", "slug": "checkoutcom", "name": "Checkout.com"},
-        {"provider": "greenhouse", "slug": "octopusenergy", "name": "Octopus Energy"},
-        {"provider": "greenhouse", "slug": "clearbank", "name": "ClearBank"},
+        {"provider": "greenhouse", "slug": "tide", "name": "Tide"},
+        {"provider": "greenhouse", "slug": "canonical", "name": "Canonical"},
         {"provider": "ashby", "slug": "wayve", "name": "Wayve"},
         {"provider": "ashby", "slug": "synthesia", "name": "Synthesia"},
         {"provider": "ashby", "slug": "multiverse", "name": "Multiverse"},
+        {"provider": "ashby", "slug": "oaknorth", "name": "OakNorth"},
+        {"provider": "ashby", "slug": "incident", "name": "incident.io"},
+        {"provider": "ashby", "slug": "marshmallow", "name": "Marshmallow"},
         {"provider": "smartrecruiters", "slug": "BoschGroup", "name": "Bosch"},
         {"provider": "smartrecruiters", "slug": "Wise", "name": "Wise"},
     ],

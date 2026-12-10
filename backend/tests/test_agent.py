@@ -171,6 +171,7 @@ def test_live_smtp_marks_applied_and_redirect_does_not(client, login, monkeypatc
     r = client.post(f"/api/agent/tasks/{arden['id']}/approve", headers=admin).json()
     assert r["status"] == "applied", r
     assert sent[-1]["To"] == "hr@arden-logistics.example.org" and len(list(sent[-1].iter_attachments())) == 2
+    assert sent[-1]["Reply-To"] and "@jobagent.demo" in sent[-1]["Reply-To"]
     app = client.get(f"/api/applications/{arden['application_id']}", headers=admin).json()
     assert app["status"] == "applied" and "Message-ID" in app["submission_evidence"]
     if other:
@@ -398,3 +399,48 @@ def test_findajob_nhsjobs_jooble_careerjet_and_reed_full_desc(monkeypatch):
     monkeypatch.setattr(integrations.httpx, "get", fake_reed_get)
     rd = integrations.search_feed("reed", "data analyst", "Leeds")
     assert len(rd) == 1 and "stakeholder management responsibilities" in rd[0]["description"]
+
+
+def test_nhs_nested_location_greenhouse_desc_part_time_and_template(client, login, monkeypatch):
+    from types import SimpleNamespace
+    from app.db import SessionLocal
+    from app.models import Candidate, Job, ResumeVersion, User
+    from app.services import agent as agent_svc, company_boards as cb, integrations
+
+    # 1. NHS nested <locations><location> + server-filtered part-time preservation
+    xml_nested = """<?xml version="1.0" encoding="UTF-8"?>
+    <nhsJobs><vacancyDetails>
+      <id>5779013</id><reference>C9824-26</reference><title>Nursing Associate</title>
+      <employer>Central London Trust</employer><description>Join our district nursing team.</description>
+      <url>https://beta.jobs.nhs.uk/candidate/jobadvert/C9824-26</url>
+      <locations><location>London, E1 1FR</location></locations>
+    </vacancyDetails></nhsJobs>"""
+    nhs_pt = integrations._parse_nhsjobs(xml_nested, part_time=True, server_filtered_part_time=True)
+    assert len(nhs_pt) == 1 and nhs_pt[0]["location"] == "London, E1 1FR"
+    assert "part-time" in nhs_pt[0]["description"].lower()
+
+    # 2. Greenhouse part-time detection from HTML content (not just title)
+    monkeypatch.setattr(cb, "_get", lambda url, params=None: SimpleNamespace(json=lambda: {
+        "jobs": [{"id": 77, "title": "Support Specialist", "company_name": "Acme",
+                  "location": {"name": "London, UK"}, "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/77",
+                  "content": "<p>This is a Part-time (20 hours/week) role based in London.</p>"}]
+    }))
+    gh_jobs = cb._greenhouse("acme")
+    assert len(gh_jobs) == 1 and gh_jobs[0]["part_time"] is True
+
+    # 3. Full-time candidate skips part-time-only job in pre_screen; part-time candidate gets part_time CV template
+    with SessionLocal() as db:
+        ft = db.query(Candidate).filter(Candidate.employment_type == "full_time").first()
+        pt = db.query(Candidate).filter(Candidate.employment_type == "part_time").first()
+        u = db.query(User).filter(User.role == "executive").first()
+        pt_job = Job(title="Care Support Worker", company="Bristol Care Co", location="Bristol",
+                     description="Part-time role, 20 hours per week. Personal care and safeguarding.", source="manual", created_by=u.id)
+        db.add(pt_job)
+        db.flush()
+        reason = agent_svc.pre_screen(db, ft, {"skills": ft.skills}, pt_job)
+        assert reason and "full-time" in reason.lower()
+        t = agent_svc.prepare_application(db, pt, pt_job, u, "approve",
+                                          {"run_id": None, "candidate_id": pt.id, "job_id": pt_job.id, "dedupe_key": f"pt-{pt_job.id}"})
+        rv = db.query(ResumeVersion).filter(ResumeVersion.candidate_id == pt.id, ResumeVersion.job_id == pt_job.id).first()
+        assert rv and rv.template == "part_time" and t.id
+        db.rollback()

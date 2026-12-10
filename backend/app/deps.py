@@ -7,16 +7,18 @@ from .models import AppSetting, Candidate, DEFAULT_SETTINGS, User
 from .security import decode_token, password_version
 
 bearer = HTTPBearer(auto_error=False)
+COOKIE_NAME = "ukjp_token"
 
 STAFF = ("super_admin", "manager", "executive")
 MANAGERS = ("super_admin", "manager")
 
 
-def current_user(creds: HTTPAuthorizationCredentials | None = Depends(bearer), db: Session = Depends(get_db)) -> User:
-    if not creds:
+def current_user(request: Request, creds: HTTPAuthorizationCredentials | None = Depends(bearer), db: Session = Depends(get_db)) -> User:
+    raw_token = creds.credentials if creds else request.cookies.get(COOKIE_NAME)
+    if not raw_token:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
     try:
-        payload = decode_token(creds.credentials)
+        payload = decode_token(raw_token)
         int(payload["sub"])
     except Exception:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired token")
@@ -37,6 +39,14 @@ def require_roles(*roles: str):
 
 
 def client_ip(request: Request) -> str | None:
+    xff = request.headers.get("x-forwarded-for")
+    if xff:
+        first = xff.split(",")[0].strip()
+        if first:
+            return first[:64]
+    xri = (request.headers.get("x-real-ip") or "").strip()
+    if xri:
+        return xri[:64]
     return request.client.host if request.client else None
 
 

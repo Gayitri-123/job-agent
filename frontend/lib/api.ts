@@ -1,12 +1,13 @@
-// Thin client for the FastAPI backend. All calls go through /api (proxied by next.config.mjs).
+// Thin client for the FastAPI backend. All calls go through /api (proxied at runtime by app/api/[...path]/route.ts).
+// Session authentication uses an httpOnly cookie set by /api/auth/login (never stored in localStorage).
 
 const TOKEN_KEY = "ukjp_token";
 
 export function getToken(): string | null {
-  try { return localStorage.getItem(TOKEN_KEY); } catch { return null; }
+  return null;
 }
-export function setToken(t: string | null) {
-  try { t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY); } catch { /* storage blocked */ }
+export function setToken(_t: string | null) {
+  try { localStorage.removeItem(TOKEN_KEY); } catch { /* storage blocked */ }
 }
 
 export class ApiError extends Error {
@@ -32,16 +33,14 @@ function errorMessage(detail: unknown): { msg: string; missing?: string[] } {
 
 async function request<T>(method: string, path: string, body?: unknown, raw = false): Promise<T> {
   const headers: Record<string, string> = {};
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
   let payload: BodyInit | undefined;
   if (body instanceof FormData) payload = body;
   else if (body !== undefined) {
     headers["Content-Type"] = "application/json";
     payload = JSON.stringify(body);
   }
-  const res = await fetch(`/api${path}`, { method, headers, body: payload });
-  if (res.status === 401 && typeof window !== "undefined" && !path.startsWith("/auth/login")) {
+  const res = await fetch(`/api${path}`, { method, headers, body: payload, credentials: "same-origin" });
+  if (res.status === 401 && typeof window !== "undefined" && !path.startsWith("/auth/") && !window.location.pathname.startsWith("/login")) {
     setToken(null);
     window.location.href = "/login";
   }

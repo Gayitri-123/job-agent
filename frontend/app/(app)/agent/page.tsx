@@ -65,7 +65,7 @@ export default function AgentPage() {
 
       {!ov.enabled && (
         <Banner tone="amber">
-          Job Agent is switched off, so it won't run on schedule or on demand.{" "}
+          Job Agent is switched off, so it won&apos;t run on schedule or on demand.{" "}
           {isAdmin ? <Link className="font-medium underline" href="/admin/settings">Turn it on in Settings</Link> : "Ask a Super Admin to turn it on in Settings."}
         </Banner>
       )}

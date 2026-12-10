@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
@@ -8,7 +9,9 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import MANAGERS, STAFF, client_ip, get_candidate_for, require_roles
-from ..models import (AgentProfile, AgentTask, OutboundEmail, Application, AuditLog, BulkItem, Candidate, CoverLetter, ResumeFile, ResumeVersion, User)
+from ..models import (AgentProfile, AgentTask, Application, ApplicationReply, AuditLog, BulkItem, Candidate, CoverLetter,
+                      OutboundEmail, ResumeFile, ResumeVersion, User)
+from ..security import hash_password
 from ..serializers import (application_out, audit_out, candidate_out, letter_out, resume_file_out, resume_out)
 from ..services import storage
 from ..services.ai import AIService
@@ -258,6 +261,48 @@ def download_file(cid: int, fid: int, request: Request, user: User = Depends(req
                     headers={"Content-Disposition": f'attachment; filename="{f.filename}"'})
 
 
+class PortalAccountIn(BaseModel):
+    password: str
+
+
+@router.post("/{cid}/portal-account")
+def setup_portal_account(cid: int, body: PortalAccountIn, request: Request,
+                         user: User = Depends(require_roles(*STAFF)), db: Session = Depends(get_db)):
+    """Create or reset a candidate's self-service portal login linked to this candidate record."""
+    c = get_candidate_for(db, user, cid)
+    if len(body.password) < 8:
+        raise HTTPException(400, "Password must be at least 8 characters")
+    em = c.email.lower().strip()
+    u = db.get(User, c.user_id) if c.user_id else None
+    if u:
+        clash = db.scalar(select(User).where(func.lower(User.email) == em, User.id != u.id))
+        if clash:
+            raise HTTPException(409, "Email is already used by another user account")
+        u.email = em
+        u.full_name = c.full_name
+        u.password_hash = hash_password(body.password)
+        u.role = "candidate"
+        u.is_active = True
+    else:
+        existing = db.scalar(select(User).where(func.lower(User.email) == em))
+        if existing:
+            linked_other = db.scalar(select(Candidate.id).where(Candidate.user_id == existing.id, Candidate.id != c.id))
+            if existing.role != "candidate" or linked_other:
+                raise HTTPException(409, "Email is already used by another user account")
+            existing.full_name = c.full_name
+            existing.password_hash = hash_password(body.password)
+            existing.is_active = True
+            u = existing
+        else:
+            u = User(email=em, full_name=c.full_name, role="candidate", password_hash=hash_password(body.password), is_active=True)
+            db.add(u)
+            db.flush()
+        c.user_id = u.id
+    audit(db, user.id, "candidate.portal_account", "candidate", c.id, f"Portal login enabled/reset ({em})", ip=client_ip(request))
+    db.commit()
+    return {"ok": True, "user_id": u.id, "email": em}
+
+
 # ------------------------------------------------------------------ GDPR erasure
 @router.get("/{cid}/export")
 def export_data(cid: int, request: Request, user: User = Depends(require_roles(*MANAGERS)), db: Session = Depends(get_db)):
@@ -280,8 +325,14 @@ def erase_candidate(cid: int, request: Request, user: User = Depends(require_rol
     for a in db.scalars(select(Application).where(Application.candidate_id == cid)):
         if a.evidence_file:
             storage.delete(a.evidence_file)
-    app_ids = select(Application.id).where(Application.candidate_id == cid)
-    db.execute(delete(OutboundEmail).where(OutboundEmail.application_id.in_(app_ids)))
+    app_ids = list(db.scalars(select(Application.id).where(Application.candidate_id == cid)))
+    rv_ids = list(db.scalars(select(ResumeVersion.id).where(ResumeVersion.candidate_id == cid)))
+    cl_ids = list(db.scalars(select(CoverLetter.id).where(CoverLetter.candidate_id == cid)))
+    task_ids = list(db.scalars(select(AgentTask.id).where(AgentTask.candidate_id == cid)))
+
+    if app_ids:
+        db.execute(delete(ApplicationReply).where(ApplicationReply.application_id.in_(app_ids)))
+        db.execute(delete(OutboundEmail).where(OutboundEmail.application_id.in_(app_ids)))
     db.execute(delete(AgentTask).where(AgentTask.candidate_id == cid))
     db.execute(delete(AgentProfile).where(AgentProfile.candidate_id == cid))
     db.execute(delete(BulkItem).where(BulkItem.candidate_id == cid))
@@ -291,11 +342,36 @@ def erase_candidate(cid: int, request: Request, user: User = Depends(require_rol
     db.execute(delete(ResumeFile).where(ResumeFile.candidate_id == cid))
     portal_user = db.get(User, c.user_id) if c.user_id else None
     name = c.full_name
+    email = c.email
     db.delete(c)
     if portal_user:
         portal_user.is_active = False
         portal_user.email = f"erased-{portal_user.id}@erased.invalid"
         portal_user.full_name = "Erased user"
-    audit(db, user.id, "candidate.erased", "candidate", cid, f"GDPR erasure of candidate #{cid}", {"initials": "".join(p[0] for p in name.split() if p)}, ip=client_ip(request))
+
+    audit_conds = [(AuditLog.entity_type == "candidate") & (AuditLog.entity_id == cid)]
+    if app_ids:
+        audit_conds.append((AuditLog.entity_type == "application") & AuditLog.entity_id.in_(app_ids))
+    if rv_ids:
+        audit_conds.append((AuditLog.entity_type == "resume_version") & AuditLog.entity_id.in_(rv_ids))
+    if cl_ids:
+        audit_conds.append((AuditLog.entity_type == "cover_letter") & AuditLog.entity_id.in_(cl_ids))
+    if task_ids:
+        audit_conds.append((AuditLog.entity_type == "agent_task") & AuditLog.entity_id.in_(task_ids))
+    if portal_user:
+        audit_conds.append((AuditLog.entity_type == "user") & (AuditLog.entity_id == portal_user.id))
+    if name:
+        audit_conds.append(func.lower(AuditLog.summary).contains(name.lower()))
+    if email:
+        audit_conds.append(func.lower(AuditLog.summary).contains(email.lower()))
+
+    scrub_rx = re.compile("|".join(re.escape(x) for x in (name, email) if x), re.I) if (name or email) else None
+    for row in db.scalars(select(AuditLog).where(or_(*audit_conds))):
+        if row.summary and scrub_rx:
+            row.summary = scrub_rx.sub(f"[erased candidate #{cid}]", row.summary)
+        row.details = None
+
+    audit(db, user.id, "candidate.erased", "candidate", cid, f"GDPR erasure of candidate #{cid}",
+          {"initials": "".join(p[0] for p in name.split() if p)}, ip=client_ip(request))
     db.commit()
     return {"ok": True}

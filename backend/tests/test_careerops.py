@@ -22,6 +22,18 @@ def test_liveness_signals(monkeypatch):
     assert co.check_liveness("http://x", source="demo_feed", fetch=lambda u: (404, ""))["status"] == "unknown"
 
 
+def test_liveness_blocks_ssrf(monkeypatch):
+    monkeypatch.setattr(co.settings, "liveness_check", True)
+
+    def must_not_call(*a, **kw):
+        raise AssertionError("network opener must not be called for private/loopback URLs")
+    monkeypatch.setattr(co.urllib.request, "build_opener", must_not_call)
+
+    for url in ("http://127.0.0.1:8010/api/health", "http://169.254.169.254/latest/meta-data/", "http://localhost:8010/"):
+        res = co.check_liveness(url, source="manual")
+        assert res["status"] == "unknown" and "ValueError" in res["reason"]
+
+
 def test_cv_fact_check():
     ok = {"summary": "Analyst with 40% gains", "experience": [{"company": "Acme", "title": "Data Analyst", "bullets": ["Cut time by 40%"]}]}
     assert co.cv_fact_check(ok, PROFILE) == []

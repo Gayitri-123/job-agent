@@ -328,3 +328,200 @@ def test_free_models_record_zero_cost(monkeypatch):
     svc._meter("x", "gpt-4o-mini", 1_000_000, 0)
     assert added[0].cost_usd == 0.0
     assert added[1].cost_usd == ai_mod.settings.openai_price_in
+
+
+# ---------- cookie auth, demo-account visibility, proxy IP, portal invite, GDPR audit scrub, AI PII redaction ----------
+
+def test_cookie_auth_and_demo_config(client, monkeypatch):
+    from app.routers import auth as auth_mod
+
+    assert client.get("/api/auth/config").json()["demo_accounts"] is True
+    monkeypatch.setattr(auth_mod.get_settings(), "environment", "production")
+    assert client.get("/api/auth/config").json()["demo_accounts"] is False
+    monkeypatch.setattr(auth_mod.get_settings(), "environment", "development")
+
+    try:
+        r = client.post("/api/auth/login", json={"email": AISHA, "password": "Exec123!"})
+        assert r.status_code == 200
+        assert "ukjp_token" in r.cookies
+        assert "httponly" in r.headers.get("set-cookie", "").lower()
+        assert client.get("/api/auth/me").status_code == 200
+        client.post("/api/auth/logout")
+        assert client.get("/api/auth/me").status_code == 401
+    finally:
+        client.cookies.clear()
+
+
+def test_proxy_client_ip_and_rate_limiting(client, login):
+    from app.db import SessionLocal
+    from app.models import AuditLog
+
+    bad_email = f"locked-{uuid.uuid4().hex[:6]}@example.com"
+    for _ in range(5):
+        r = client.post("/api/auth/login", json={"email": bad_email, "password": "wrong"},
+                        headers={"X-Forwarded-For": "127.0.0.1"})
+        assert r.status_code == 401
+    assert client.post("/api/auth/login", json={"email": bad_email, "password": "wrong"},
+                       headers={"X-Forwarded-For": "127.0.0.1"}).status_code == 429
+
+    # Another user behind the same proxy IP is NOT locked out.
+    ok = client.post("/api/auth/login", json={"email": AISHA, "password": "Exec123!"},
+                     headers={"X-Forwarded-For": "203.0.113.10"})
+    client.cookies.clear()
+    assert ok.status_code == 200
+    with SessionLocal() as db:
+        last_login = db.query(AuditLog).filter(AuditLog.action == "auth.login").order_by(AuditLog.id.desc()).first()
+        assert last_login and last_login.ip == "203.0.113.10"
+
+
+def test_portal_account_creation_and_gdpr_audit_scrubbing(client, login):
+    from app.db import SessionLocal
+    from app.models import AuditLog, StoredBlob
+
+    h = login(AISHA)
+    admin = login(ADMIN)
+    email = f"real.cand.{uuid.uuid4().hex[:6]}@example.com"
+    full_name = f"Zara Testperson {uuid.uuid4().hex[:4]}"
+    created = client.post("/api/candidates", headers=h, json={
+        "full_name": full_name, "email": email, "phone": "07700900999",
+        "location": "Leeds", "consent_processing": True, "consent_applications": True,
+    })
+    assert created.status_code == 200, created.text
+    cid = created.json()["id"]
+
+    up = client.post(f"/api/candidates/{cid}/resumes", headers=h,
+                     files=[("files", ("cv.txt", b"Zara Testperson\nSQL\n", "text/plain"))])
+    assert up.status_code == 200
+
+    # Enable portal login
+    inv = client.post(f"/api/candidates/{cid}/portal-account", headers=h, json={"password": "CandPass123!"})
+    assert inv.status_code == 200, inv.text
+
+    # Candidate can log in and read /api/portal/me
+    r_login = client.post("/api/auth/login", json={"email": email, "password": "CandPass123!"})
+    assert r_login.status_code == 200, r_login.text
+    cand_headers = {"Authorization": f"Bearer {r_login.json()['token']}"}
+    client.cookies.clear()
+    assert client.get("/api/portal/me", headers=cand_headers).json()["email"] == email
+
+    # Erase candidate as Super Admin and verify audit logs and StoredBlob rows are scrubbed/deleted
+    assert client.delete(f"/api/candidates/{cid}", headers=admin).status_code == 200
+    with SessionLocal() as db:
+        leaked = [a for a in db.query(AuditLog).all()
+                  if (a.summary and (full_name.lower() in a.summary.lower() or email.lower() in a.summary.lower()))]
+        assert not leaked, f"PII remained in audit logs: {[x.summary for x in leaked]}"
+        blobs = [b.path for b in db.query(StoredBlob).all() if f"resumes/{cid}/" in b.path]
+        assert not blobs
+
+
+def test_ai_pii_redaction(client, login, monkeypatch):
+    import json
+    from app.services import ai as ai_mod
+
+    prompts = []
+
+    def create(**kw):
+        prompts.append(json.dumps(kw["messages"]))
+        user_txt = kw["messages"][-1]["content"]
+        if "Analyse this UK job description" in user_txt:
+            return _reply('{"required_skills": ["SQL"], "seniority": "mid"}')
+        if "tailored, ATS-friendly UK CV" in user_txt:
+            return _reply(json.dumps({
+                "header": {"name": "[CANDIDATE_NAME]", "email": "", "phone": "", "location": "Leeds", "headline": "Data Analyst"},
+                "summary": "[CANDIDATE_NAME] is an experienced Data Analyst.",
+                "skills": ["SQL"], "experience": [], "education": [], "certifications": [], "additional": [], "gaps": [],
+            }))
+        if "cover letter" in user_txt:
+            return _reply(json.dumps({"letter": "Dear Hiring Manager,\n\nI am writing to apply.\n\nYours faithfully,\n\n[CANDIDATE_NAME]"}))
+        return _reply(json.dumps({"answers": [{"question": "Tell us about your SQL work", "answer": "[CANDIDATE_NAME] uses SQL daily."}]}))
+
+    monkeypatch.setattr(ai_mod.settings, "redact_pii_for_ai", True)
+    _fake_client(monkeypatch, create)
+
+    h = login(AISHA)
+    c = _my_candidate(client, h)
+    cand = client.get(f"/api/candidates/{c['id']}", headers=h).json()
+    job = _new_job(client, h)
+    gen = client.post("/api/resumes/generate", headers=h, json={"candidate_id": c["id"], "job_id": job["id"], "with_cover_letter": True})
+    assert gen.status_code == 200, gen.text
+    rv = gen.json()["resume"]
+    cl = gen.json()["cover_letter"]
+    assert rv["content"]["header"]["name"] == cand["full_name"]
+    assert rv["content"]["header"]["email"] == cand["email"]
+    assert cand["full_name"] in cl["body"] and "[CANDIDATE_NAME]" not in cl["body"]
+
+    app = client.post("/api/applications", headers=h, json={
+        "candidate_id": c["id"], "job_id": job["id"], "resume_version_id": rv["id"], "cover_letter_id": cl["id"]
+    }).json()
+    ans = client.post(f"/api/applications/{app['id']}/answers", headers=h, json={"questions": ["Tell us about your SQL work"]})
+    assert ans.status_code == 200
+    assert cand["full_name"] in ans.json()[0]["answer"]
+
+    joined = "\n".join(prompts)
+    assert cand["email"] not in joined
+    if cand.get("phone"):
+        assert cand["phone"] not in joined
+    if cand.get("work_authorisation"):
+        assert cand["work_authorisation"] not in joined
+    assert cand["full_name"] not in joined
+
+
+def test_production_purge_demo_and_live_feeds(tmp_path, monkeypatch):
+    import pytest
+    from sqlalchemy import create_engine, event
+    from sqlalchemy.orm import sessionmaker
+    from app.config import get_settings
+    from app.main import purge_demo_records
+    from app.models import Application, AuditLog, Base, Candidate, Job, User
+    from app.security import hash_password
+    from app.services import integrations
+
+    db_file = tmp_path / "purge_test.db"
+    eng = create_engine(f"sqlite:///{db_file}", connect_args={"check_same_thread": False})
+
+    @event.listens_for(eng, "connect")
+    def _fk(conn, _):
+        cur = conn.cursor()
+        cur.execute("PRAGMA foreign_keys=ON")
+        cur.close()
+
+    Base.metadata.create_all(eng)
+    LocalSess = sessionmaker(bind=eng, autoflush=False, expire_on_commit=False)
+
+    with LocalSess() as db:
+        demo_admin = User(email="admin@jobagent.demo", full_name="Demo Admin", role="super_admin", password_hash=hash_password("Admin123!"))
+        real_admin = User(email="admissions@aimuglobal.com", full_name="AIMU Global Admin", role="super_admin", password_hash=hash_password("RealPass123!"))
+        db.add_all([demo_admin, real_admin])
+        db.flush()
+
+        demo_cand = Candidate(full_name="Demo Candidate", email="demo.cand@example.com", assigned_executive_id=demo_admin.id)
+        real_cand = Candidate(full_name="Priya Sharma", email="priya.sharma@realclient.co.uk", assigned_executive_id=demo_admin.id)
+        db.add_all([demo_cand, real_cand])
+        db.flush()
+
+        demo_job = Job(title="Sample Role", company="Harbourline", description="Demo job", url="https://careers.example.org/x", source="demo_feed", created_by=demo_admin.id)
+        real_job = Job(title="Care Assistant", company="NHS Trust", description="Real UK job", url="https://www.jobs.nhs.uk/1", source="nhsjobs", created_by=real_admin.id)
+        db.add_all([demo_job, real_job])
+        db.flush()
+
+        db.add(Application(candidate_id=demo_cand.id, executive_id=demo_admin.id, job_id=demo_job.id, company=demo_job.company, job_title=demo_job.title))
+        db.add(Application(candidate_id=real_cand.id, executive_id=demo_admin.id, job_id=real_job.id, company=real_job.company, job_title=real_job.title))
+        db.add(AuditLog(user_id=demo_admin.id, action="auth.login", entity_type="user", entity_id=demo_admin.id))
+        db.commit()
+
+        res = purge_demo_records(db)
+        db.commit()
+        assert res["demo_users_removed"] == 1 and res["demo_candidates_removed"] == 1
+        assert db.query(User).filter(User.email.like("%@jobagent.demo")).count() == 0
+        assert db.query(Candidate).filter(Candidate.email.like("%@example.com")).count() == 0
+        assert db.query(Job).filter(Job.source == "demo_feed").count() == 0
+        kept_admin = db.query(User).filter(User.email == "admissions@aimuglobal.com").first()
+        kept_cand = db.query(Candidate).filter(Candidate.email == "priya.sharma@realclient.co.uk").first()
+        assert kept_admin and kept_cand and kept_cand.assigned_executive_id is None
+        assert db.query(Application).filter(Application.candidate_id == kept_cand.id).count() == 1
+
+    monkeypatch.setattr(integrations.settings, "environment", "production")
+    monkeypatch.setattr(get_settings(), "environment", "production")
+    assert "demo_feed" not in [f["id"] for f in integrations.feeds_status()]
+    with pytest.raises(RuntimeError, match="disabled in production"):
+        integrations.search_feed("demo_feed", "analyst")

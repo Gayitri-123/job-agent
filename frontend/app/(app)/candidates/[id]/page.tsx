@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Download, FileText, Mail, ShieldAlert, Sparkles, Star, Trash2, Upload } from "lucide-react";
+import { Download, FileText, KeyRound, Mail, ShieldAlert, Sparkles, Star, Trash2, Upload } from "lucide-react";
 import { api, download } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { fmtDate, timeAgo } from "@/lib/format";
@@ -26,6 +26,10 @@ export default function CandidatePage() {
   const [erase, setErase] = useState(false);
   const [confirmName, setConfirmName] = useState("");
   const [formKey, setFormKey] = useState(0);
+  const [portalOpen, setPortalOpen] = useState(false);
+  const [portalPw, setPortalPw] = useState("");
+  const [portalBusy, setPortalBusy] = useState(false);
+  const [portalErr, setPortalErr] = useState<string | null>(null);
 
   useEffect(() => { if (c) setDraft(c); }, [c]);
 
@@ -68,12 +72,30 @@ export default function CandidatePage() {
     router.replace("/candidates");
   }
 
+  async function savePortalLogin(e: React.FormEvent) {
+    e.preventDefault();
+    setPortalBusy(true);
+    setPortalErr(null);
+    try {
+      await api.post(`/candidates/${id}/portal-account`, { password: portalPw });
+      toast(`Portal login ready for ${c.email}`);
+      setPortalOpen(false);
+      setPortalPw("");
+      reload();
+    } catch (err: any) {
+      setPortalErr(err.message);
+    } finally {
+      setPortalBusy(false);
+    }
+  }
+
   return (
     <>
       <PageHeader title={c.full_name}
         subtitle={<>{c.headline || "—"} · {c.location || "—"} · {c.email} · Executive: {c.assigned_executive_name || "Unassigned"}</>}
         actions={<>
           <Link href={`/builder?candidate=${c.id}`}><Button variant="teal" disabled={!c.consent_processing}><Sparkles className="h-4 w-4" />Tailor CV to a JD</Button></Link>
+          <Button variant="secondary" onClick={() => { setPortalErr(null); setPortalPw(""); setPortalOpen(true); }}><KeyRound className="h-4 w-4" />{c.user_id ? "Reset portal login" : "Enable portal login"}</Button>
           {(user?.role === "super_admin" || user?.role === "manager") && <Button variant="secondary" onClick={() => download(`/candidates/${c.id}/export`, `candidate-${c.id}-data-export.json`)}><Download className="h-4 w-4" />Export data (SAR)</Button>}
           {user?.role === "super_admin" && <Button variant="secondary" onClick={() => setErase(true)}><Trash2 className="h-4 w-4" />Erase (GDPR)</Button>}
         </>} />
@@ -221,6 +243,18 @@ export default function CandidatePage() {
           </ul>
         </Card>
       )}
+
+      <Modal open={portalOpen} onClose={() => setPortalOpen(false)} title={c.user_id ? "Reset candidate portal login" : "Enable candidate portal login"}>
+        <form onSubmit={savePortalLogin} className="space-y-3">
+          <p className="text-sm text-navy-600">Set a portal password for <b>{c.email}</b> so {c.full_name} can sign in at <code className="rounded bg-navy-50 px-1">/portal</code> to upload resumes, give consent, and approve tailored CVs.</p>
+          <Input type="password" minLength={8} required placeholder="Temporary password (8+ characters)" value={portalPw} onChange={(e) => setPortalPw(e.target.value)} />
+          <ErrorBox error={portalErr} />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="secondary" onClick={() => setPortalOpen(false)}>Cancel</Button>
+            <Button type="submit" variant="teal" loading={portalBusy} disabled={portalPw.length < 8}>Save login</Button>
+          </div>
+        </form>
+      </Modal>
 
       <Modal open={erase} onClose={() => setErase(false)} title="Permanently erase candidate">
         <p className="text-sm text-navy-700">This deletes {c.full_name}&apos;s profile, uploaded resumes, generated CVs, cover letters, applications and evidence files. Only an anonymised audit entry is kept. This cannot be undone.</p>

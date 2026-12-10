@@ -17,6 +17,7 @@ master switch, duplicate detection, and an application is only marked Applied wi
 confirmation id or an email actually delivered to the employer's address).
 """
 import logging
+import re
 import threading
 from datetime import datetime, time as dtime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -149,6 +150,10 @@ def upsert_job(db: Session, listing: dict, user_id: int) -> Job:
 
 def pre_screen(db: Session, c: Candidate, p_profile: dict, job: Job) -> str | None:
     """Cheap checks before any AI spend. Returns a skip reason, or None to continue."""
+    if c.employment_type == "full_time":
+        txt = f"{job.title or ''} {job.description or ''}"
+        if re.search(r"\bpart[\s-]?time\b|\bparttime\b", txt, re.I) and not re.search(r"\bfull[\s-]?time\b|\bfulltime\b", txt, re.I):
+            return "Employment type mismatch: candidate wants full-time work, advert is part-time"
     live = careerops.check_liveness(job.url, job.source)
     if live["status"] == "expired":
         return f"Posting looks closed: {live['reason']}"
@@ -257,8 +262,10 @@ def submit_task(db: Session, task: AgentTask, user: User | None) -> AgentTask:
     attachments = [mailer.Attachment(f"{first}_CV.pdf", docgen.resume_pdf(rv.content, rv.template))]
     if cl:
         attachments.append(mailer.Attachment(f"{first}_Cover_Letter.pdf", docgen.letter_pdf(cl.body, c.full_name)))
+    exec_user = db.get(User, a.executive_id) if a.executive_id else user
+    reply_to = exec_user.email if exec_user and exec_user.email else None
     em = mailer.send(db, kind="application", to=task.route_target, subject=subject, body=body, attachments=attachments,
-                     application_id=a.id)
+                     reply_to=reply_to, application_id=a.id)
     audit(db, actor, "agent.email", "application", a.id, f"{em.mode}/{em.status} → {task.route_target}")
     if em.status == "failed":
         task.status, task.reason = "failed", f"Email not sent: {em.error}"
@@ -335,7 +342,8 @@ def prepare_application(db: Session, c: Candidate, job: Job, exec_user: User, mo
                         fallback_score: float | None = None) -> AgentTask:
     """Tailored CV + cover letter + application + routing decision for one job. Sends straight away in auto mode
     when allowed. Caller commits."""
-    rv = generate_resume(db, exec_user, c, job, get_setting(db, "default_template") or "modern")
+    tpl = "part_time" if c.employment_type == "part_time" else (get_setting(db, "default_template") or "modern")
+    rv = generate_resume(db, exec_user, c, job, tpl)
     cl, _ = generate_cover_letter(db, exec_user, c, job)
     app, _dup = create_application(db, exec_user, c, job, rv, cl, status="ready_for_review", allow_duplicate=False)
     app.notes = "Prepared by Job Agent"

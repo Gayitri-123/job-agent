@@ -26,6 +26,12 @@ services:
           name: job-agent-web
           envVarKey: RENDER_EXTERNAL_URL
       - key: SEED_DEMO_ON_STARTUP
+        value: "false"
+      - key: PURGE_DEMO_DATA
+        value: "true"
+      - key: STORAGE_BACKEND
+        value: "auto"
+      - key: REDACT_PII_FOR_AI
         value: "true"
       - key: BOOTSTRAP_AGENCY_NAME
         value: "AIMU Global"

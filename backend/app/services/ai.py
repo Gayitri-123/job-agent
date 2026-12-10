@@ -115,6 +115,24 @@ def ai_status(db: Session) -> dict:
             "last_error_at": fail.created_at.isoformat() + "Z" if degraded else None}
 
 
+def _should_redact() -> bool:
+    return bool(settings.redact_pii_for_ai and provider() != "ollama")
+
+
+def _ai_safe_profile(profile: dict) -> dict:
+    skip = {"raw_resume_text", "work_authorisation"}
+    if _should_redact():
+        skip |= {"email", "phone"}
+    out = {k: v for k, v in profile.items() if k not in skip}
+    if _should_redact() and out.get("full_name"):
+        out["full_name"] = "[CANDIDATE_NAME]"
+    return out
+
+
+def _unredact(text: str, profile: dict) -> str:
+    return re.sub(r"\[CANDIDATE_NAME\]", profile.get("full_name") or "", text, flags=re.I)
+
+
 class AIService:
     def __init__(self, db: Session | None, user_id: int | None = None):
         self.db = db
@@ -192,7 +210,7 @@ DESCRIPTION:
         content, engine = local_content, local.ENGINE_NAME
         if self.client:
             try:
-                safe_profile = {k: v for k, v in profile.items() if k not in ("raw_resume_text", "work_authorisation")}
+                safe_profile = _ai_safe_profile(profile)
                 data = self._chat_json("tailor_resume", f"""Create a tailored, ATS-friendly UK CV for the job below.
 Return JSON with keys: header {{name,email,phone,location,headline}}, summary (3-4 sentences, job-specific),
 skills (list, most relevant first, ONLY from candidate), experience (list of {{title,company,location,start,end,bullets}}
@@ -203,6 +221,8 @@ does not evidence).
 JOB ANALYSIS: {json.dumps({k: analysis.get(k) for k in ('title','company','required_skills','preferred_skills','qualifications_required','keywords','experience_years')})}
 
 CANDIDATE: {json.dumps(safe_profile, default=str)[:14000]}""")
+                if isinstance(data.get("summary"), str) and _should_redact():
+                    data["summary"] = _unredact(data["summary"], profile)
                 content, engine = data, self.engine
                 if data.get("gaps"):
                     match.setdefault("ai_gaps", data.get("gaps"))
@@ -220,16 +240,18 @@ CANDIDATE: {json.dumps(safe_profile, default=str)[:14000]}""")
         notes: list[str] = []
         if self.client:
             try:
-                safe_profile = {k: v for k, v in profile.items() if k not in ("raw_resume_text",)}
+                safe_profile = _ai_safe_profile(profile)
+                name_note = " Use [CANDIDATE_NAME] as the candidate's name placeholder." if _should_redact() else ""
                 data = self._chat_json("cover_letter", f"""Write a concise UK-format cover letter (max 350 words) for this job.
-Use only candidate facts. Address "Dear Hiring Manager," and close "Yours faithfully," unless a named contact is given.
+Use only candidate facts. Address "Dear Hiring Manager," and close "Yours faithfully," unless a named contact is given.{name_note}
 Return JSON {{"letter": "..."}}.
 
 JOB: {json.dumps(job, default=str)[:6000]}
 JOB ANALYSIS: {json.dumps({k: analysis.get(k) for k in ('required_skills','keywords')})}
 CANDIDATE: {json.dumps(safe_profile, default=str)[:12000]}""", temperature=0.4)
                 if data.get("letter"):
-                    body, engine = data["letter"], self.engine
+                    raw_letter = _unredact(data["letter"], profile) if _should_redact() else data["letter"]
+                    body, engine = raw_letter, self.engine
             except Exception as e:  # pragma: no cover - network
                 notes.append("Written by the built-in engine because the AI provider was unavailable: " + self._fallback("cover_letter", e))
         else:
@@ -245,16 +267,18 @@ CANDIDATE: {json.dumps(safe_profile, default=str)[:12000]}""", temperature=0.4)
                        and not any(w in a["question"].lower() for w in ("right to work", "sponsor", "notice", "salary"))]
             if unknown:
                 try:
+                    safe_profile = _ai_safe_profile(profile)
                     data = self._chat_json("draft_answers", f"""Draft answers to these application questions using ONLY the
 candidate data. If the data does not contain the answer, reply exactly "{local.NEEDS}".
 Return JSON {{"answers": [{{"question": "...", "answer": "..."}}]}}.
 QUESTIONS: {json.dumps([a['question'] for a in unknown])}
 JOB: {job.get('title')} at {job.get('company')}
-CANDIDATE: {json.dumps({k: v for k, v in profile.items() if k != 'raw_resume_text'}, default=str)[:10000]}""")
+CANDIDATE: {json.dumps(safe_profile, default=str)[:10000]}""")
                     amap = {a.get("question"): a.get("answer") for a in data.get("answers", [])}
                     for a in answers:
                         if a in unknown and amap.get(a["question"]) and amap[a["question"]] != local.NEEDS:
-                            a["answer"], a["source"], a["verified"] = amap[a["question"]], "generated_from_profile", False
+                            ans_txt = _unredact(amap[a["question"]], profile) if _should_redact() else amap[a["question"]]
+                            a["answer"], a["source"], a["verified"] = ans_txt, "generated_from_profile", False
                 except Exception as e:  # pragma: no cover
                     self._fallback("draft_answers", e)
         else:
