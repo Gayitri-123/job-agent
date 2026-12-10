@@ -45,6 +45,8 @@ def me(user: User = Depends(require_roles("candidate")), db: Session = Depends(g
 
 
 class PortalPatch(BaseModel):
+    headline: str | None = None
+    skills: list[str] | None = None
     phone: str | None = None
     location: str | None = None
     preferred_titles: list[str] | None = None

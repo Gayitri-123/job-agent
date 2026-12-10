@@ -2,7 +2,7 @@ import re
 import time
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -126,6 +126,36 @@ class RegisterIn(BaseModel):
     employment_type: str = "full_time"
     consent_processing: bool = False
     consent_applications: bool = False
+
+
+@router.post("/auth/parse-cv")
+async def parse_cv_public(request: Request, file: UploadFile = File(...), db: Session = Depends(get_db)):
+    """Sign-up helper: reads a CV with the free built-in parser (no AI spend, nothing stored) to pre-fill the form."""
+    s = get_settings()
+    if not (s.allow_registration and get_setting(db, "allow_candidate_signup") is not False):
+        raise HTTPException(403, "Online registration is currently disabled by the agency")
+    ip = client_ip(request)
+    key = None if ip in (None, "", "127.0.0.1", "::1", "testclient") else f"cv:{ip}"
+    if key and _throttled(key, 20):
+        raise HTTPException(429, "Too many uploads. Try again later.")
+    if key:
+        _record_fail(key)
+    from ..services.parser import MAX_BYTES, extract_text, kind_for
+    from ..services import local_engine
+    kind = kind_for(file.filename, file.content_type)
+    if not kind:
+        raise HTTPException(400, "Only PDF, DOCX or TXT files are supported")
+    data = await file.read()
+    if len(data) > MAX_BYTES:
+        raise HTTPException(400, "File exceeds 10 MB")
+    try:
+        text = extract_text(data, kind)
+    except Exception:
+        raise HTTPException(400, "Could not read this file")
+    if not (text or "").strip():
+        raise HTTPException(400, "No readable text found in this file")
+    p = local_engine.parse_resume_text(text)
+    return {k: p.get(k) for k in ("full_name", "email", "phone", "location", "employment_type")}
 
 
 @router.post("/auth/register")

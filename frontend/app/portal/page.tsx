@@ -18,7 +18,7 @@ export default function Portal() {
   const [delOpen, setDelOpen] = useState(false);
   useEffect(() => {
     if (!me) return;
-    setForm({ phone: me.phone || "", location: me.location || "", preferred_titles: me.preferred_titles.join(", "), preferred_locations: me.preferred_locations.join(", "),
+    setForm({ headline: me.headline || "", skills: (me.skills || []).join(", "), phone: me.phone || "", location: me.location || "", preferred_titles: me.preferred_titles.join(", "), preferred_locations: me.preferred_locations.join(", "),
       desired_salary: me.desired_salary || "", employment_type: me.employment_type, notice_period: me.notice_period || "", work_authorisation: me.work_authorisation || "" });
     setConsent({ consent_processing: me.consent_processing, consent_applications: me.consent_applications, consent_auto_apply: !!me.consent_auto_apply });
   }, [me]);
@@ -28,7 +28,7 @@ export default function Portal() {
 
   async function saveProfile() {
     try {
-      await api.patch("/portal/me", { ...form, preferred_titles: splitList(form.preferred_titles), preferred_locations: splitList(form.preferred_locations) });
+      await api.patch("/portal/me", { ...form, skills: splitList(form.skills), preferred_titles: splitList(form.preferred_titles), preferred_locations: splitList(form.preferred_locations) });
       toast("Details updated");
       reload();
     } catch (e: any) { toast(e.message, "err"); }
@@ -46,7 +46,7 @@ export default function Portal() {
       const fd = new FormData();
       Array.from(files).forEach((f) => fd.append("files", f));
       await api.upload(`/candidates/${me.id}/resumes`, fd);
-      toast("CV uploaded and profile updated");
+      toast("CV uploaded. Your details were filled from it, please check them below.");
       reload();
     } catch (e: any) { toast(e.message, "err"); }
   }
@@ -69,7 +69,7 @@ export default function Portal() {
           <div className="rounded-lg border border-teal-200 bg-teal-50/70 px-4 py-3 text-sm text-navy-800">
             <div className="font-semibold text-teal-900">Complete your profile to get matched with UK roles</div>
             <ol className="mt-1 list-decimal space-y-0.5 pl-5 text-xs text-navy-700">
-              <li>Upload your CV (PDF, DOCX or TXT) under <b>My original resume</b> — your skills and work history will be extracted automatically.</li>
+              <li>Upload your CV (PDF, DOCX or TXT) under <b>My original resume</b> — your skills, job title, location and work history are filled in automatically; then just check them.</li>
               <li>Fill in your <b>Preferred job titles</b>, <b>Preferred locations</b>, <b>Employment type (Full-time / Part-time)</b>, and <b>Right to work</b> under <b>My details</b>, then click <b>Save</b>.</li>
               <li>Review <b>Consent &amp; privacy</b> if you want Job Agent to apply automatically.</li>
             </ol>
@@ -115,6 +115,8 @@ export default function Portal() {
         <div className="grid gap-4 md:grid-cols-2">
           <Card title="My details" actions={<Button size="sm" onClick={saveProfile}>Save</Button>}>
             <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Current job title"><Input value={form.headline} onChange={(e) => setForm({ ...form, headline: e.target.value })} /></Field>
+              <Field label="Skills (comma separated)"><Input value={form.skills} onChange={(e) => setForm({ ...form, skills: e.target.value })} /></Field>
               <Field label="Phone"><Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} /></Field>
               <Field label="Location"><Input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} /></Field>
               <Field label="Preferred job titles"><Input value={form.preferred_titles} onChange={(e) => setForm({ ...form, preferred_titles: e.target.value })} /></Field>

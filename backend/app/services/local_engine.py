@@ -469,8 +469,57 @@ def parse_resume_text(text: str) -> dict:
         if n:
             certs.append({"name": n, "issuer": "", "year": y.group(0) if y else ""})
 
-    return {
+    out = {
         "full_name": name, "email": email.group(0) if email else "", "phone": phone.group(0).strip() if phone else "",
         "profile_summary": " ".join(sections["summary"])[:1500], "experience": experience, "education": education,
         "skills": list(dict.fromkeys(skills))[:40], "certifications": certs,
     }
+    return enrich_parsed(out, text)
+
+
+_POSTCODE = re.compile(r"\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b")
+_WORK_AUTH = re.compile(
+    r"([^\n.]*\b(right to work in the uk|british citizen|settled status|pre-settled status|indefinite leave to remain|"
+    r"skilled worker visa|graduate visa|student visa|full right to work|eligible to work in the uk)\b[^\n.]*)", re.I)
+_NOTICE = re.compile(r"(?:notice period|notice)\s*[:\-]?\s*([^\n.;|]{1,40})|(available immediately|immediate start)", re.I)
+_PT_WANTED = re.compile(r"(seeking|looking for|available for|interested in|open to)[^.\n]{0,50}part[- ]time", re.I)
+
+
+def enrich_parsed(p: dict, text: str) -> dict:
+    """Fill location, headline, preferences and similar fields that can be read from the CV. Only fills blanks."""
+    lines = [l.strip() for l in (text or "").splitlines() if l.strip()]
+    head = lines[:15]
+    if not p.get("location"):
+        loc = ""
+        for l in head:
+            m = next((c for c in tk.UK_LOCATIONS if c != "Remote" and re.search(r"\b" + re.escape(c) + r"\b", l, re.I)), None)
+            if m:
+                loc = m
+                break
+        p["location"] = loc
+    if not p.get("headline"):
+        hl = ""
+        for l in head[1:6]:
+            if "@" in l or re.search(r"\d{5,}", l) or len(l) > 80 or SECTION_RX["summary"].match(l):
+                continue
+            if _POSTCODE.search(l) or any(re.search(r"\b" + re.escape(c) + r"\b", l, re.I) for c in tk.UK_LOCATIONS):
+                continue
+            hl = l
+            break
+        if not hl and p.get("experience"):
+            hl = p["experience"][0].get("title") or ""
+        p["headline"] = hl
+    if not p.get("preferred_titles"):
+        titles = [t for t in (p.get("headline"), (p.get("experience") or [{}])[0].get("title")) if t]
+        p["preferred_titles"] = list(dict.fromkeys(titles))[:2]
+    if not p.get("preferred_locations"):
+        p["preferred_locations"] = [p["location"]] if p.get("location") else []
+    if not p.get("work_authorisation"):
+        m = _WORK_AUTH.search(text or "")
+        p["work_authorisation"] = m.group(1).strip()[:200] if m else ""
+    if not p.get("notice_period"):
+        m = _NOTICE.search(text or "")
+        p["notice_period"] = ((m.group(1) or m.group(2)).strip() if m else "")[:60]
+    if not p.get("employment_type"):
+        p["employment_type"] = "part_time" if _PT_WANTED.search(text or "") else ""
+    return p

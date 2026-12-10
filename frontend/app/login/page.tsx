@@ -30,6 +30,9 @@ export default function Login() {
   const [agencyName, setAgencyName] = useState("AIMU Global");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [cvFile, setCvFile] = useState<File | null>(null);
+  const [reading, setReading] = useState(false);
+  const [cvNote, setCvNote] = useState<string | null>(null);
 
   useEffect(() => {
     api.get<AuthCfg>("/auth/config").then((c) => {
@@ -60,6 +63,26 @@ export default function Login() {
     }
   }
 
+  async function pickCv(f: File | null) {
+    setCvFile(f);
+    setCvNote(null);
+    if (!f) return;
+    setReading(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", f);
+      const p = await api.upload("/auth/parse-cv", fd);
+      if (p.full_name && !fullName) setFullName(p.full_name);
+      if (p.email && !email) setEmail(p.email);
+      if (p.phone && !phone) setPhone(p.phone);
+      if (p.location && !location) setLocation(p.location);
+      if (p.employment_type && empType === "full_time") setEmpType(p.employment_type);
+      setCvNote("Details filled from your CV. Please check them, then choose a password.");
+    } catch (err: any) {
+      setCvNote("Could not read this CV (" + err.message + "). You can type your details instead.");
+    } finally { setReading(false); }
+  }
+
   async function submitRegister(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
@@ -79,6 +102,13 @@ export default function Login() {
         consent_processing: consentProc,
         consent_applications: consentApps,
       });
+      if (cvFile && (u as any).candidate_id) {
+        try {
+          const fd = new FormData();
+          fd.append("files", cvFile);
+          await api.upload(`/candidates/${(u as any).candidate_id}/resumes`, fd);
+        } catch { /* account exists; they can re-upload in the portal */ }
+      }
       router.replace(homeFor(u.role));
     } catch (err: any) {
       setError(err.message);
@@ -179,6 +209,12 @@ export default function Login() {
                   <h2 className="text-2xl font-semibold text-navy-900">Create candidate account</h2>
                   <p className="mt-1 text-sm text-navy-500">Register with your email and password to upload your CV and set UK job preferences.</p>
                   <form onSubmit={submitRegister} className="mt-5 space-y-3.5">
+                    <div className="rounded-lg border border-dashed border-teal-300 bg-teal-50/50 p-3">
+                      <div className="text-sm font-medium text-navy-800">Upload your CV to fill this in for you (optional)</div>
+                      <input type="file" accept=".pdf,.docx,.txt" className="mt-2 text-sm" onChange={(e) => pickCv(e.target.files?.[0] || null)} />
+                      {reading && <p className="mt-1 text-xs text-teal-700">Reading your CV…</p>}
+                      {cvNote && <p className="mt-1 text-xs text-navy-600">{cvNote}</p>}
+                    </div>
                     <Field label="Full name *"><Input value={fullName} onChange={(e) => setFullName(e.target.value)} required autoComplete="name" /></Field>
                     <Field label="Email *"><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" /></Field>
                     <div className="grid gap-3 sm:grid-cols-2">

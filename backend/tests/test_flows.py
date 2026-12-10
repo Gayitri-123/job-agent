@@ -691,3 +691,32 @@ def test_executive_creates_users_and_no_demo_feed_by_default(client, login, monk
     monkeypatch.setattr(integrations.settings, "enable_demo_feed", False)
     monkeypatch.setattr(get_settings(), "enable_demo_feed", False)
     assert "demo_feed" not in [f["id"] for f in integrations.feeds_status()]
+
+
+def test_cv_autofill(client, login):
+    cv = b"""Priya Sharma
+Senior Data Analyst
+priya.sharma@realclient.co.uk | 07700 900123 | Leeds, LS1 4AP
+
+Profile
+Analyst with SQL and Power BI experience. Right to work in the UK (settled status).
+
+Experience
+Senior Data Analyst | Acme Ltd
+Jan 2021 - Present
+- Built dashboards in Power BI used by 40 managers
+
+Skills
+SQL, Power BI, Excel
+"""
+    h = login(AISHA)
+    r = client.post("/api/candidates/parse-cv", headers=h, files={"file": ("cv.txt", cv, "text/plain")})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["full_name"] == "Priya Sharma" and d["email"] == "priya.sharma@realclient.co.uk"
+    assert d["location"] == "Leeds" and d["headline"] == "Senior Data Analyst"
+    assert "Leeds" in d["preferred_locations"] and d["preferred_titles"]
+    assert "settled" in d["work_authorisation"].lower()
+    pub = client.post("/api/auth/parse-cv", files={"file": ("cv.txt", cv, "text/plain")})
+    assert pub.status_code == 200 and pub.json()["full_name"] == "Priya Sharma"
+    assert client.post("/api/auth/parse-cv", files={"file": ("x.exe", b"x", "application/octet-stream")}).status_code == 400

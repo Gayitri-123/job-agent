@@ -120,6 +120,26 @@ def skill_facets(user: User = Depends(require_roles(*STAFF)), db: Session = Depe
     return sorted(({"skill": k, "count": v} for k, v in counts.items()), key=lambda x: -x["count"])[:80]
 
 
+@router.post("/parse-cv")
+async def parse_cv_preview(file: UploadFile = File(...), user: User = Depends(require_roles(*STAFF)), db: Session = Depends(get_db)):
+    """Read a CV without saving it, so the Add-candidate form can be pre-filled before the record exists."""
+    kind = kind_for(file.filename, file.content_type)
+    if not kind:
+        raise HTTPException(400, "Only PDF, DOCX or TXT files are supported")
+    data = await file.read()
+    if len(data) > MAX_BYTES:
+        raise HTTPException(400, "File exceeds 10 MB")
+    try:
+        text = extract_text(data, kind)
+    except Exception as e:
+        raise HTTPException(400, f"Could not read file ({e})")
+    if not (text or "").strip():
+        raise HTTPException(400, "No readable text found. Scanned/image-only PDFs are not supported.")
+    parsed = AIService(db, user.id).parse_resume(text)
+    db.commit()
+    return parsed
+
+
 @router.post("")
 def create_candidate(body: CandidateIn, request: Request, user: User = Depends(require_roles(*STAFF)), db: Session = Depends(get_db)):
     data = body.model_dump()
@@ -239,10 +259,12 @@ async def upload_resumes(cid: int, request: Request, files: list[UploadFile] = F
     db.commit()
     parsed = AIService(db, user.id).parse_resume(saved[0].extracted_text) if saved else None
     if user.role == "candidate" and parsed:
-        for k in ("phone", "location", "headline", "profile_summary"):
+        for k in ("phone", "location", "headline", "profile_summary", "notice_period", "work_authorisation"):
             if not getattr(c, k) and parsed.get(k):
                 setattr(c, k, parsed[k])
-        for k in ("skills", "experience", "education", "certifications"):
+        if parsed.get("employment_type") == "part_time" and c.employment_type == "full_time" and not c.preferred_titles:
+            c.employment_type = "part_time"
+        for k in ("skills", "experience", "education", "certifications", "preferred_titles", "preferred_locations"):
             if not (getattr(c, k) or []) and (parsed.get(k) or []):
                 setattr(c, k, parsed[k])
     db.commit()

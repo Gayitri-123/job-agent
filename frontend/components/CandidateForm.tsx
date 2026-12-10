@@ -147,7 +147,8 @@ export function Check({ label, checked, onChange, disabled }: { label: React.Rea
 /** Merge parsed CV data into a draft without overwriting fields the executive already filled. */
 export function mergeParsed(d: CandidateDraft, p: any): CandidateDraft {
   const out: any = { ...d };
-  for (const k of ["full_name", "email", "phone", "location", "headline", "profile_summary"]) if (!out[k] && p[k]) out[k] = p[k];
-  for (const k of ["skills", "experience", "education", "certifications"]) if (!(out[k] || []).length && (p[k] || []).length) out[k] = p[k];
+  for (const k of ["full_name", "email", "phone", "location", "headline", "profile_summary", "notice_period", "work_authorisation"]) if (!out[k] && p[k]) out[k] = p[k];
+  if (p.employment_type === "part_time" && out.employment_type === "full_time") out.employment_type = "part_time";
+  for (const k of ["skills", "experience", "education", "certifications", "preferred_titles", "preferred_locations"]) if (!(out[k] || []).length && (p[k] || []).length) out[k] = p[k];
   return out;
 }

@@ -112,6 +112,27 @@ function NewCandidate({ open, onClose, onCreated, execs, mgr }: { open: boolean;
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [formKey, setFormKey] = useState(0);
+  const [reading, setReading] = useState(false);
+  const [filled, setFilled] = useState<string | null>(null);
+
+  // As soon as a CV is chosen, read it and pre-fill the empty fields below.
+  async function onPick(list: FileList | null) {
+    setFiles(list);
+    setFilled(null);
+    if (!list?.length) return;
+    setReading(true);
+    setErr(null);
+    try {
+      const fd = new FormData();
+      fd.append("file", list[0]);
+      const parsed = await api.upload("/candidates/parse-cv", fd);
+      setDraft((d) => mergeParsed(d, parsed));
+      setFormKey((k) => k + 1);
+      setFilled(`Filled from ${list[0].name}: ${parsed.skills?.length || 0} skills, ${parsed.experience?.length || 0} roles. Please review before saving.`);
+    } catch (e: any) {
+      setErr("Could not read the CV: " + e.message + " You can still fill the form by hand.");
+    } finally { setReading(false); }
+  }
 
   // The record is created first, then the CV is uploaded and parsed; parsed values only fill empty fields.
   async function save(e: React.FormEvent) {
@@ -146,8 +167,10 @@ function NewCandidate({ open, onClose, onCreated, execs, mgr }: { open: boolean;
       <form onSubmit={save} className="space-y-5">
         <div className="rounded-lg border border-dashed border-teal-300 bg-teal-50/50 p-4">
           <div className="flex items-center gap-2 text-sm font-medium text-navy-800"><Upload className="h-4 w-4 text-teal-600" />Original resume(s)</div>
-          <p className="mt-1 text-xs text-navy-500">PDF, DOCX or TXT. The first file is parsed and fills any empty fields below after saving — review the result on the profile.</p>
-          <input type="file" multiple accept=".pdf,.docx,.txt" className="mt-2 text-sm" onChange={(e) => setFiles(e.target.files)} />
+          <p className="mt-1 text-xs text-navy-500">PDF, DOCX or TXT. Choose a file and the form below is filled in automatically — just review it.</p>
+          <input type="file" multiple accept=".pdf,.docx,.txt" className="mt-2 text-sm" onChange={(e) => onPick(e.target.files)} />
+          {reading && <p className="mt-2 text-xs text-teal-700">Extracting details from CV…</p>}
+          {filled && <p className="mt-2 text-xs text-teal-700">{filled}</p>}
         </div>
         {mgr && (
           <Select value={execId} onChange={(e) => setExecId(e.target.value)}>

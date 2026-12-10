@@ -302,6 +302,7 @@ education (list of {{qualification, institution, start, end, grade}}), certifica
 
 CV TEXT:
 {text[:15000]}""", temperature=0)
-            return {**parsed, **{k: v for k, v in data.items() if v}} | {"engine": self.engine}
+            merged = {**parsed, **{k: v for k, v in data.items() if v}}
+            return local.enrich_parsed(merged, text) | {"engine": self.engine}
         except Exception as e:  # pragma: no cover
             return parsed | {"engine": local.ENGINE_NAME, "engine_fallback": self._fallback("parse_resume", e)}
