@@ -81,6 +81,7 @@ export default function SettingsPage() {
         <Card title={<span className="flex items-center gap-2"><ShieldCheck className="h-4 w-4 text-teal-600" />Compliance</span>}>
           <div className="space-y-3">
             <Check label="Require human review (checklist) before any submission" checked={!!s.require_human_review} onChange={(v) => setS({ ...s, require_human_review: v })} />
+            <Check label="Allow candidates to create their own account (email & password) on the sign-in page" checked={s.allow_candidate_signup !== false} onChange={(v) => setS({ ...s, allow_candidate_signup: v })} />
             <Field label="Data retention (days)" hint="Candidates not updated within this period are flagged on the Agency overview for review or erasure"><Input type="number" min={30} value={s.retention_days} onChange={set("retention_days")} /></Field>
             <p className="text-xs text-navy-500">Sensitive fields (phone, work authorisation) are encrypted at rest. Candidates can request erasure from the portal; Super Admins action it from the candidate profile.</p>
           </div>

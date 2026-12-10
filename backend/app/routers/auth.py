@@ -1,3 +1,4 @@
+import re
 import time
 from datetime import datetime
 
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..db import get_db
-from ..deps import COOKIE_NAME, client_ip, current_user, require_roles
+from ..deps import COOKIE_NAME, client_ip, current_user, get_setting, require_roles
 from ..models import ROLES, Candidate, User
 from ..security import create_token, hash_password, verify_password
 from ..serializers import user_out
@@ -36,6 +37,27 @@ def _record_fail(key: str) -> None:
     _FAILS.setdefault(key, []).append(time.monotonic())
 
 
+_EMAIL_RX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _valid_real_email(email: str) -> str:
+    em = (email or "").strip().lower()
+    if not _EMAIL_RX.match(em) or len(em) > 255 or em.endswith(("@jobagent.demo", "@erased.invalid")):
+        raise HTTPException(400, "Enter a valid email address")
+    return em
+
+
+def _issue_session(response: Response, u: User, out: dict) -> dict:
+    s = get_settings()
+    tok = create_token(u.id, u.role, u.password_hash)
+    response.set_cookie(
+        key=COOKIE_NAME, value=tok, httponly=True, samesite="lax",
+        secure=(s.environment == "production"),
+        max_age=s.access_token_minutes * 60, path="/",
+    )
+    return {"token": tok, "user": out}
+
+
 class LoginIn(BaseModel):
     email: str
     password: str
@@ -47,7 +69,108 @@ def auth_config(db: Session = Depends(get_db)):
     has_demo = s.environment != "production" and bool(
         db.scalar(select(User.id).where(User.email == "admin@jobagent.demo", User.is_active.is_(True)))
     )
-    return {"demo_accounts": has_demo}
+    has_admin = bool(db.scalar(select(User.id).where(User.role == "super_admin", User.is_active.is_(True))))
+    can_register = bool(s.allow_registration and get_setting(db, "allow_candidate_signup") is not False)
+    return {
+        "demo_accounts": has_demo,
+        "needs_setup": not has_admin,
+        "allow_registration": can_register,
+        "agency_name": get_setting(db, "agency_name") or s.bootstrap_agency_name or "AIMU Global",
+    }
+
+
+class SetupIn(BaseModel):
+    agency_name: str | None = None
+    full_name: str
+    email: str
+    password: str
+
+
+@router.post("/auth/setup")
+def setup_initial_admin(body: SetupIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    if db.scalar(select(User.id).where(User.role == "super_admin", User.is_active.is_(True))):
+        raise HTTPException(403, "Initial admin setup has already been completed")
+    name = (body.full_name or "").strip()
+    if len(name) < 2 or len(name) > 200:
+        raise HTTPException(400, "Enter your full name")
+    em = _valid_real_email(body.email)
+    if len(body.password or "") < 8:
+        raise HTTPException(400, "Password must be at least 8 characters")
+    if db.scalar(select(User.id).where(func.lower(User.email) == em)):
+        raise HTTPException(409, "Email already exists")
+    from ..models import AppSetting
+    u = User(email=em, full_name=name, role="super_admin", password_hash=hash_password(body.password),
+             is_active=True, last_login_at=utcnow())
+    db.add(u)
+    db.flush()
+    ag_name = (body.agency_name or "").strip()
+    if ag_name:
+        row = db.get(AppSetting, "agency_name")
+        if row:
+            row.value = ag_name[:200]
+        else:
+            db.add(AppSetting(key="agency_name", value=ag_name[:200]))
+    audit(db, u.id, "user.bootstrap_setup", "user", u.id, f"Initial Super Admin setup ({em})", ip=client_ip(request))
+    db.commit()
+    return _issue_session(response, u, user_out(u))
+
+
+class RegisterIn(BaseModel):
+    full_name: str
+    email: str
+    password: str
+    phone: str | None = None
+    location: str | None = None
+    employment_type: str = "full_time"
+    consent_processing: bool = False
+    consent_applications: bool = False
+
+
+@router.post("/auth/register")
+def register_candidate(body: RegisterIn, request: Request, response: Response, db: Session = Depends(get_db)):
+    s = get_settings()
+    if not (s.allow_registration and get_setting(db, "allow_candidate_signup") is not False):
+        raise HTTPException(403, "Online registration is currently disabled by the agency")
+    ip = client_ip(request)
+    reg_ip_key = None if ip in (None, "", "127.0.0.1", "::1", "testclient") else f"reg:{ip}"
+    if reg_ip_key and _throttled(reg_ip_key, 10):
+        raise HTTPException(429, "Too many registration attempts from this address. Try again later.")
+    name = (body.full_name or "").strip()
+    if len(name) < 2 or len(name) > 200:
+        raise HTTPException(400, "Enter your full name")
+    em = _valid_real_email(body.email)
+    if len(body.password or "") < 8:
+        raise HTTPException(400, "Password must be at least 8 characters")
+    if body.employment_type not in ("full_time", "part_time", "either"):
+        raise HTTPException(400, "Invalid employment type")
+    if not body.consent_processing:
+        raise HTTPException(400, "Please confirm consent to data processing to create an account")
+    if db.scalar(select(User.id).where(func.lower(User.email) == em)) or \
+            db.scalar(select(Candidate.id).where(func.lower(Candidate.email) == em)):
+        raise HTTPException(409, "An account with this email already exists. Please sign in or contact your recruiter.")
+    if reg_ip_key:
+        _record_fail(reg_ip_key)
+    u = User(email=em, full_name=name, role="candidate", password_hash=hash_password(body.password),
+             is_active=True, last_login_at=utcnow())
+    db.add(u)
+    db.flush()
+    c = Candidate(
+        full_name=name, email=em,
+        phone=(body.phone or "").strip()[:100] or None,
+        location=(body.location or "").strip()[:200] or None,
+        employment_type=body.employment_type,
+        status="active", user_id=u.id,
+        consent_processing=True,
+        consent_applications=bool(body.consent_applications),
+        consent_recorded_at=utcnow(),
+        candidate_can_view_documents=True,
+    )
+    db.add(c)
+    db.flush()
+    audit(db, u.id, "candidate.self_registered", "candidate", c.id, f"{name} ({body.employment_type})", ip=ip)
+    db.commit()
+    out = user_out(u) | {"candidate_id": c.id}
+    return _issue_session(response, u, out)
 
 
 @router.post("/auth/login")
@@ -75,14 +198,7 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
     if u.role == "candidate":
         c = db.scalar(select(Candidate).where(Candidate.user_id == u.id))
         out["candidate_id"] = c.id if c else None
-    s = get_settings()
-    tok = create_token(u.id, u.role, u.password_hash)
-    response.set_cookie(
-        key=COOKIE_NAME, value=tok, httponly=True, samesite="lax",
-        secure=(s.environment == "production"),
-        max_age=s.access_token_minutes * 60, path="/",
-    )
-    return {"token": tok, "user": out}
+    return _issue_session(response, u, out)
 
 
 @router.post("/auth/logout")

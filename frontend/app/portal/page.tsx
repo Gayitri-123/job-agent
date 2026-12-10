@@ -27,22 +27,28 @@ export default function Portal() {
   const submitted = me.applications.filter((a: any) => a.date_submitted).length;
 
   async function saveProfile() {
-    await api.patch("/portal/me", { ...form, preferred_titles: splitList(form.preferred_titles), preferred_locations: splitList(form.preferred_locations) });
-    toast("Details updated");
-    reload();
+    try {
+      await api.patch("/portal/me", { ...form, preferred_titles: splitList(form.preferred_titles), preferred_locations: splitList(form.preferred_locations) });
+      toast("Details updated");
+      reload();
+    } catch (e: any) { toast(e.message, "err"); }
   }
   async function saveConsent() {
-    await api.post("/portal/consent", consent);
-    toast("Consent preferences saved");
-    reload();
+    try {
+      await api.post("/portal/consent", consent);
+      toast("Consent preferences saved");
+      reload();
+    } catch (e: any) { toast(e.message, "err"); }
   }
   async function upload(files: FileList | null) {
     if (!files?.length) return;
-    const fd = new FormData();
-    Array.from(files).forEach((f) => fd.append("files", f));
-    await api.upload(`/candidates/${me.id}/resumes`, fd);
-    toast("Resume uploaded — your recruiter will review it");
-    reload();
+    try {
+      const fd = new FormData();
+      Array.from(files).forEach((f) => fd.append("files", f));
+      await api.upload(`/candidates/${me.id}/resumes`, fd);
+      toast("CV uploaded and profile updated");
+      reload();
+    } catch (e: any) { toast(e.message, "err"); }
   }
 
   return (
@@ -58,6 +64,17 @@ export default function Portal() {
           <h1 className="text-2xl font-semibold text-navy-900">Hello, {me.full_name.split(" ")[0]}</h1>
           <p className="text-sm text-navy-500">Your recruiter: {me.assigned_executive_name || "being assigned"} · {submitted} application(s) submitted on your behalf</p>
         </div>
+
+        {(!me.resume_files.length || !me.preferred_titles.length) && (
+          <div className="rounded-lg border border-teal-200 bg-teal-50/70 px-4 py-3 text-sm text-navy-800">
+            <div className="font-semibold text-teal-900">Complete your profile to get matched with UK roles</div>
+            <ol className="mt-1 list-decimal space-y-0.5 pl-5 text-xs text-navy-700">
+              <li>Upload your CV (PDF, DOCX or TXT) under <b>My original resume</b> — your skills and work history will be extracted automatically.</li>
+              <li>Fill in your <b>Preferred job titles</b>, <b>Preferred locations</b>, <b>Employment type (Full-time / Part-time)</b>, and <b>Right to work</b> under <b>My details</b>, then click <b>Save</b>.</li>
+              <li>Review <b>Consent &amp; privacy</b> if you want Job Agent to apply automatically.</li>
+            </ol>
+          </div>
+        )}
 
         {me.deletion_requested_at && (
           <div className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"><ShieldAlert className="h-4 w-4" />You requested deletion of your data on {fmtDate(me.deletion_requested_at)}. The agency will action this and confirm.</div>

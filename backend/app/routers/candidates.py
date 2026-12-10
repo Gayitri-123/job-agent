@@ -225,6 +225,13 @@ async def upload_resumes(cid: int, request: Request, files: list[UploadFile] = F
         saved.append(rf)
     db.commit()
     parsed = AIService(db, user.id).parse_resume(saved[0].extracted_text) if saved else None
+    if user.role == "candidate" and parsed:
+        for k in ("phone", "location", "headline", "profile_summary"):
+            if not getattr(c, k) and parsed.get(k):
+                setattr(c, k, parsed[k])
+        for k in ("skills", "experience", "education", "certifications"):
+            if not (getattr(c, k) or []) and (parsed.get(k) or []):
+                setattr(c, k, parsed[k])
     db.commit()
     return {"files": [resume_file_out(r) for r in saved], "parsed": parsed}
 

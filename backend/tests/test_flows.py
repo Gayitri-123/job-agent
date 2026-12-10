@@ -525,3 +525,105 @@ def test_production_purge_demo_and_live_feeds(tmp_path, monkeypatch):
     assert "demo_feed" not in [f["id"] for f in integrations.feeds_status()]
     with pytest.raises(RuntimeError, match="disabled in production"):
         integrations.search_feed("demo_feed", "analyst")
+
+
+def test_first_time_admin_setup_and_lockout(client):
+    from app.db import SessionLocal
+    from app.models import AppSetting, AuditLog, User
+
+    assert client.get("/api/auth/config").json()["needs_setup"] is False
+    assert client.post("/api/auth/setup", json={
+        "full_name": "Late Admin", "email": "late@aimuglobal.com", "password": "StrongPass123!",
+    }).status_code == 403
+
+    with SessionLocal() as db:
+        admins = db.query(User).filter(User.role == "super_admin", User.is_active.is_(True)).all()
+        admin_ids = [a.id for a in admins]
+        old_agency = (db.get(AppSetting, "agency_name").value if db.get(AppSetting, "agency_name") else None)
+        for a in admins:
+            a.is_active = False
+        db.commit()
+
+    setup_uid = None
+    try:
+        assert client.get("/api/auth/config").json()["needs_setup"] is True
+        setup_email = f"setup.{uuid.uuid4().hex[:6]}@aimuglobal.com"
+        r = client.post("/api/auth/setup", json={
+            "agency_name": "AIMU Global",
+            "full_name": "First Admin",
+            "email": setup_email,
+            "password": "StrongPass123!",
+        })
+        assert r.status_code == 200, r.text
+        assert r.json()["user"]["role"] == "super_admin"
+        assert "ukjp_token" in r.cookies
+        setup_uid = r.json()["user"]["id"]
+        assert client.post("/api/auth/setup", json={
+            "full_name": "Second Admin", "email": "second@aimuglobal.com", "password": "StrongPass123!",
+        }).status_code == 403
+    finally:
+        client.cookies.clear()
+        with SessionLocal() as db:
+            if setup_uid:
+                db.query(AuditLog).filter(AuditLog.user_id == setup_uid).delete()
+                db.query(User).filter(User.id == setup_uid).delete()
+            if old_agency is not None:
+                row = db.get(AppSetting, "agency_name")
+                if row:
+                    row.value = old_agency
+            for aid in admin_ids:
+                u = db.get(User, aid)
+                if u:
+                    u.is_active = True
+            db.commit()
+
+
+def test_candidate_self_registration_and_cv_autofill(client, login):
+    try:
+        em = f"priya.{uuid.uuid4().hex[:6]}@realclient.co.uk"
+        assert client.post("/api/auth/register", json={
+            "full_name": "Priya Patel", "email": em, "password": "short", "consent_processing": True,
+        }).status_code == 400
+        assert client.post("/api/auth/register", json={
+            "full_name": "Priya Patel", "email": em, "password": "Password123!", "consent_processing": False,
+        }).status_code == 400
+
+        r = client.post("/api/auth/register", json={
+            "full_name": "Priya Patel",
+            "email": em,
+            "password": "Password123!",
+            "location": "Manchester",
+            "employment_type": "part_time",
+            "consent_processing": True,
+            "consent_applications": True,
+        })
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert d["user"]["role"] == "candidate" and "ukjp_token" in r.cookies
+        cid = d["user"]["candidate_id"]
+
+        # Duplicate registration is rejected.
+        assert client.post("/api/auth/register", json={
+            "full_name": "Priya Patel", "email": em, "password": "Password123!", "consent_processing": True,
+        }).status_code == 409
+
+        # Self-uploaded CV auto-populates empty skills/experience fields.
+        cv = b"Priya Patel\nSkills\nPython, SQL, Power BI\nExperience\nData Analyst at Leeds Co 2022 - Present\n- Built SQL reports and dashboards\n"
+        up = client.post(f"/api/candidates/{cid}/resumes", files=[("files", ("cv.txt", cv, "text/plain"))])
+        assert up.status_code == 200, up.text
+        me = client.get("/api/portal/me").json()
+        assert me["employment_type"] == "part_time"
+        assert {s.lower() for s in me["skills"]} >= {"python", "sql", "power bi"}
+        assert len(me["experience"]) >= 1
+
+        # Super Admin can disable public candidate sign-up.
+        admin = login(ADMIN)
+        assert client.put("/api/settings", headers=admin, json={"values": {"allow_candidate_signup": False}}).status_code == 200
+        assert client.get("/api/auth/config").json()["allow_registration"] is False
+        assert client.post("/api/auth/register", json={
+            "full_name": "Blocked User", "email": f"blocked.{uuid.uuid4().hex[:6]}@realclient.co.uk",
+            "password": "Password123!", "consent_processing": True,
+        }).status_code == 403
+    finally:
+        client.cookies.clear()
+        client.put("/api/settings", headers=login(ADMIN), json={"values": {"allow_candidate_signup": True}})

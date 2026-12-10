@@ -5,8 +5,21 @@ import { api, setToken } from "./api";
 export type Role = "super_admin" | "manager" | "executive" | "candidate";
 export type User = { id: number; email: string; full_name: string; role: Role; daily_target: number | null };
 
-type Ctx = { user: User | null; loading: boolean; login: (e: string, p: string) => Promise<User>; logout: () => Promise<void> };
-const AuthCtx = createContext<Ctx>({ user: null, loading: true, login: async () => { throw new Error(); }, logout: async () => {} });
+type Ctx = {
+  user: User | null;
+  loading: boolean;
+  login: (e: string, p: string) => Promise<User>;
+  register: (body: Record<string, unknown>) => Promise<User>;
+  setupAdmin: (body: Record<string, unknown>) => Promise<User>;
+  logout: () => Promise<void>;
+};
+const AuthCtx = createContext<Ctx>({
+  user: null, loading: true,
+  login: async () => { throw new Error(); },
+  register: async () => { throw new Error(); },
+  setupAdmin: async () => { throw new Error(); },
+  logout: async () => {},
+});
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -23,6 +36,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return r.user;
   }, []);
 
+  const register = useCallback(async (body: Record<string, unknown>) => {
+    const r = await api.post<{ token: string; user: User }>("/auth/register", body);
+    setUser(r.user);
+    return r.user;
+  }, []);
+
+  const setupAdmin = useCallback(async (body: Record<string, unknown>) => {
+    const r = await api.post<{ token: string; user: User }>("/auth/setup", body);
+    setUser(r.user);
+    return r.user;
+  }, []);
+
   const logout = useCallback(async () => {
     await api.post("/auth/logout").catch(() => {});
     setToken(null);
@@ -30,7 +55,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     window.location.href = "/login";
   }, []);
 
-  return <AuthCtx.Provider value={{ user, loading, login, logout }}>{children}</AuthCtx.Provider>;
+  return <AuthCtx.Provider value={{ user, loading, login, register, setupAdmin, logout }}>{children}</AuthCtx.Provider>;
 }
 
 export const useAuth = () => useContext(AuthCtx);

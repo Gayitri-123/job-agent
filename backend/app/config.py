@@ -61,6 +61,7 @@ class Settings(BaseSettings):
     seed_demo_on_startup: bool = False
     purge_demo_data: bool = False
     allow_demo_in_production: bool = False
+    allow_registration: bool = True
     bootstrap_admin_email: str | None = None
     bootstrap_admin_password: str | None = None
     bootstrap_force_password_reset: bool = False

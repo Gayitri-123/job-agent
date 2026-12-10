@@ -240,6 +240,8 @@ def _validate_setting(k: str, v) -> str | None:
         return "agent_run_hour must be 0-23"
     if k in ("agent_daily_cap_per_candidate", "agent_daily_cap_agency", "agent_min_score") and not (isinstance(v, int) and v >= 0):
         return f"{k} must be a whole number of 0 or more"
+    if k == "allow_candidate_signup" and not isinstance(v, bool):
+        return "allow_candidate_signup must be true or false"
     return None
 
 

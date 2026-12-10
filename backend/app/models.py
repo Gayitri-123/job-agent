@@ -322,6 +322,7 @@ DEFAULT_SETTINGS = {
     "daily_target": 100,
     "agency_name": "Job Agent Recruitment",
     "require_human_review": True,
+    "allow_candidate_signup": True,
     "automation_enabled": False,
     "automation_rate_per_minute": 2,
     "retention_days": 365,
