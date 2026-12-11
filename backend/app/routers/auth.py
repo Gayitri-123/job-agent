@@ -11,7 +11,7 @@ from ..config import get_settings
 from ..db import get_db
 from ..deps import COOKIE_NAME, client_ip, current_user, get_setting, require_roles
 from ..models import ROLES, Candidate, User
-from ..security import create_token, hash_password, verify_password
+from ..security import create_reset_token, create_token, decode_reset_token, hash_password, password_version, verify_password
 from ..serializers import user_out
 from ..services.audit import audit
 from ..utils import utcnow
@@ -246,6 +246,80 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
         c = db.scalar(select(Candidate).where(Candidate.user_id == user.id))
         out["candidate_id"] = c.id if c else None
     return out
+
+
+class ChangePasswordIn(BaseModel):
+    current_password: str
+    new_password: str
+
+
+@router.post("/auth/change-password")
+def change_password(body: ChangePasswordIn, request: Request, response: Response,
+                    user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if not verify_password(body.current_password, user.password_hash):
+        raise HTTPException(400, "Current password is incorrect")
+    if len(body.new_password or "") < 8:
+        raise HTTPException(400, "New password must be at least 8 characters")
+    user.password_hash = hash_password(body.new_password)
+    audit(db, user.id, "auth.password_changed", "user", user.id, user.email, ip=client_ip(request))
+    db.commit()
+    out = user_out(user)
+    if user.role == "candidate":
+        c = db.scalar(select(Candidate).where(Candidate.user_id == user.id))
+        out["candidate_id"] = c.id if c else None
+    return _issue_session(response, user, out)
+
+
+class ForgotPasswordIn(BaseModel):
+    email: str
+
+
+@router.post("/auth/forgot-password")
+def forgot_password(body: ForgotPasswordIn, request: Request, db: Session = Depends(get_db)):
+    from ..services import mailer
+    em = (body.email or "").strip().lower()
+    u = db.scalar(select(User).where(func.lower(User.email) == em, User.is_active.is_(True)))
+    if u:
+        tok = create_reset_token(u.id, u.password_hash)
+        agency = get_setting(db, "agency_name") or "AIMU Global"
+        mailer.send(
+            db,
+            kind="password_reset",
+            to=u.email,
+            subject=f"{agency} — Password reset code",
+            body=(
+                f"Hello {u.full_name},\n\n"
+                f"Use the reset token below on the sign-in page within 30 minutes to set a new password:\n\n"
+                f"{tok}\n\n"
+                f"If you did not request this, you can ignore this email.\n"
+            ),
+            recipient_user_id=u.id,
+        )
+        audit(db, u.id, "auth.password_reset_requested", "user", u.id, u.email, ip=client_ip(request))
+        db.commit()
+    return {"ok": True, "message": "If an active account exists for that email, a reset token has been sent."}
+
+
+class ResetPasswordIn(BaseModel):
+    token: str
+    new_password: str
+
+
+@router.post("/auth/reset-password")
+def reset_password(body: ResetPasswordIn, request: Request, db: Session = Depends(get_db)):
+    if len(body.new_password or "") < 8:
+        raise HTTPException(400, "Password must be at least 8 characters")
+    try:
+        data = decode_reset_token(body.token.strip())
+    except Exception:
+        raise HTTPException(400, "Invalid or expired reset token")
+    u = db.get(User, int(data["sub"]))
+    if not u or not u.is_active or data.get("pv") != password_version(u.password_hash):
+        raise HTTPException(400, "Invalid or already used reset token")
+    u.password_hash = hash_password(body.new_password)
+    audit(db, u.id, "auth.password_reset", "user", u.id, u.email, ip=client_ip(request))
+    db.commit()
+    return {"ok": True}
 
 
 class UserIn(BaseModel):

@@ -16,8 +16,11 @@ type AuthCfg = {
 export default function Login() {
   const { login, register, setupAdmin } = useAuth();
   const router = useRouter();
-  const [mode, setMode] = useState<"login" | "register" | "setup">("login");
+  const [mode, setMode] = useState<"login" | "register" | "setup" | "forgot">("login");
   const [cfg, setCfg] = useState<AuthCfg>({ allow_registration: true });
+  const [cfgLoaded, setCfgLoaded] = useState(false);
+  const [resetToken, setResetToken] = useState("");
+  const [resetSent, setResetSent] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPw, setConfirmPw] = useState("");
@@ -39,14 +42,15 @@ export default function Login() {
       setCfg(c || {});
       if (c?.agency_name) setAgencyName(c.agency_name);
       if (c?.needs_setup) setMode("setup");
-    }).catch(() => {});
+    }).catch(() => {}).finally(() => setCfgLoaded(true));
   }, []);
 
-  function switchMode(next: "login" | "register") {
+  function switchMode(next: "login" | "register" | "forgot") {
     setMode(next);
     setError(null);
     setPassword("");
     setConfirmPw("");
+    setResetSent(false);
   }
 
   async function submitLogin(e?: React.FormEvent, em = email, pw = password) {
@@ -140,6 +144,39 @@ export default function Login() {
     }
   }
 
+  async function requestReset(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      await api.post("/auth/forgot-password", { email });
+      setResetSent(true);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function completeReset(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    if (password !== confirmPw) {
+      setError("Passwords do not match");
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.post("/auth/reset-password", { token: resetToken, new_password: password });
+      switchMode("login");
+      setError(null);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="grid min-h-screen lg:grid-cols-2">
       <div className="hidden flex-col justify-between bg-navy-900 p-12 text-white lg:flex">
@@ -156,7 +193,9 @@ export default function Login() {
 
       <div className="flex items-center justify-center p-6">
         <div className="w-full max-w-md">
-          {mode === "setup" ? (
+          {!cfgLoaded ? (
+            <div className="py-12 text-center text-sm text-navy-500">Loading…</div>
+          ) : mode === "setup" ? (
             <>
               <h2 className="text-2xl font-semibold text-navy-900">Set up Super Admin</h2>
               <p className="mt-1 text-sm text-navy-500">Create the initial administrator login for your agency.</p>
@@ -195,14 +234,43 @@ export default function Login() {
                     <ErrorBox error={error} />
                     <Button type="submit" className="w-full" loading={busy}>Sign in</Button>
                   </form>
+                  <div className="mt-3 text-center text-sm">
+                    <button type="button" onClick={() => switchMode("forgot")} className="text-navy-500 hover:text-teal-700 hover:underline">
+                      Forgot password?
+                    </button>
+                  </div>
                   {cfg.allow_registration !== false && (
-                    <p className="mt-4 text-center text-sm text-navy-500">
+                    <p className="mt-2 text-center text-sm text-navy-500">
                       New candidate?{" "}
                       <button type="button" onClick={() => switchMode("register")} className="font-medium text-teal-700 hover:underline">
                         Create an account
                       </button>
                     </p>
                   )}
+                </>
+              ) : mode === "forgot" ? (
+                <>
+                  <h2 className="text-2xl font-semibold text-navy-900">Reset password</h2>
+                  <p className="mt-1 text-sm text-navy-500">Request a reset token by email, then set a new password.</p>
+                  {!resetSent ? (
+                    <form onSubmit={requestReset} className="mt-5 space-y-4">
+                      <Field label="Account email"><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" /></Field>
+                      <ErrorBox error={error} />
+                      <Button type="submit" variant="teal" className="w-full" loading={busy}>Send reset token</Button>
+                    </form>
+                  ) : (
+                    <form onSubmit={completeReset} className="mt-5 space-y-4">
+                      <p className="rounded-lg bg-teal-50 p-3 text-xs text-teal-900">If an account exists for <b>{email}</b>, a reset token has been sent (or placed in the agency Outbox in test mode).</p>
+                      <Field label="Reset token"><Input value={resetToken} onChange={(e) => setResetToken(e.target.value)} required placeholder="Paste reset token" /></Field>
+                      <Field label="New password" hint="At least 8 characters"><Input type="password" minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="new-password" /></Field>
+                      <Field label="Confirm new password"><Input type="password" minLength={8} value={confirmPw} onChange={(e) => setConfirmPw(e.target.value)} required autoComplete="new-password" /></Field>
+                      <ErrorBox error={error} />
+                      <Button type="submit" variant="teal" className="w-full" loading={busy}>Reset password</Button>
+                    </form>
+                  )}
+                  <p className="mt-4 text-center text-sm text-navy-500">
+                    <button type="button" onClick={() => switchMode("login")} className="font-medium text-teal-700 hover:underline">Back to sign in</button>
+                  </p>
                 </>
               ) : (
                 <>

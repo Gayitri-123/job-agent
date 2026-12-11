@@ -720,3 +720,102 @@ SQL, Power BI, Excel
     pub = client.post("/api/auth/parse-cv", files={"file": ("cv.txt", cv, "text/plain")})
     assert pub.status_code == 200 and pub.json()["full_name"] == "Priya Sharma"
     assert client.post("/api/auth/parse-cv", files={"file": ("x.exe", b"x", "application/octet-stream")}).status_code == 400
+
+
+def test_new_features_end_to_end(client, login, monkeypatch):
+    h = login(AISHA)
+    # 1. Notifications endpoint works for staff
+    notif = client.get("/api/notifications", headers=h)
+    assert notif.status_code == 200 and "items" in notif.json()
+
+    # 2. Job URL importer extracts JSON-LD JobPosting cleanly (mocked network fetch)
+    from app.services import careerops
+    html = '''<html><head><script type="application/ld+json">{
+      "@type":"JobPosting","title":"BI Analyst","hiringOrganization":{"name":"Leeds Tech"},
+      "jobLocation":{"address":{"addressLocality":"Leeds","addressRegion":"West Yorkshire"}},
+      "baseSalary":{"currency":"£","value":{"minValue":35000,"maxValue":42000}},
+      "description":"<p>Build Power BI and SQL dashboards.</p>"
+    }</script></head><body></body></html>'''
+    monkeypatch.setattr(careerops, "_assert_public_url", lambda u: None)
+    monkeypatch.setattr(careerops, "_fetch", lambda u: (200, html))
+    imp = client.post("/api/jobs/import-url", headers=h, json={"url": "https://jobs.example.co.uk/1"})
+    assert imp.status_code == 200, imp.text
+    assert imp.json()["title"] == "BI Analyst" and imp.json()["company"] == "Leeds Tech"
+
+    # 3. Application interview/placement details + follow-up email outbox + reply classification
+    c_new = client.post("/api/candidates", headers=h, json={
+        "full_name": "IV Test", "email": f"iv.{uuid.uuid4().hex[:6]}@realclient.co.uk",
+        "skills": ["SQL", "Power BI"], "consent_processing": True, "consent_applications": True,
+    }).json()
+    job = _new_job(client, h)
+    gen = client.post("/api/resumes/generate", headers=h, json={"candidate_id": c_new["id"], "job_id": job["id"], "with_cover_letter": True}).json()
+    app = client.post("/api/applications", headers=h, json={
+        "candidate_id": c_new["id"], "job_id": job["id"],
+        "resume_version_id": gen["resume"]["id"], "cover_letter_id": gen["cover_letter"]["id"],
+    }).json()
+    up = client.patch(f"/api/applications/{app['id']}", headers=h, json={
+        "checklist": {"gaps_reviewed": True, "documents_reviewed": True, "answers": True},
+    })
+    assert up.status_code == 200
+    sub = client.post(f"/api/applications/{app['id']}/submit-manual", headers=h, data={"evidence": "REF-999"})
+    assert sub.status_code == 200
+    iv = client.patch(f"/api/applications/{app['id']}", headers=h, json={
+        "status": "offer",
+        "interview_at": "2026-12-20T10:00:00",
+        "interview_notes": "Teams link",
+        "placement_fee": "£5,000",
+    })
+    assert iv.status_code == 200 and iv.json()["placement_fee"] == "£5,000"
+    fu = client.post(f"/api/insights/applications/{app['id']}/send-followup", headers=h, json={
+        "to_email": "hr@employer.co.uk", "subject": "Follow-up", "body": "Checking in on application.",
+    })
+    assert fu.status_code == 200 and fu.json()["ok"] is True
+
+    # 4. Candidate portal jobs + request application + change/forgot/reset password + resume delete
+    cand_em = f"portal.{uuid.uuid4().hex[:6]}@realclient.co.uk"
+    reg = client.post("/api/auth/register", json={
+        "full_name": "Portal Tester", "email": cand_em, "password": "CandPass123!",
+        "consent_processing": True, "consent_applications": True,
+    })
+    assert reg.status_code == 200, reg.text
+    client.cookies.clear()
+    ch = {"Authorization": f"Bearer {reg.json()['token']}"}
+    pj = client.get("/api/portal/jobs", headers=ch)
+    assert pj.status_code == 200 and len(pj.json()) >= 1
+    req = client.post(f"/api/portal/jobs/{job['id']}/request", headers=ch)
+    assert req.status_code == 200 and req.json()["application_id"]
+
+    # Upload and delete resume file
+    cand_id = client.get("/api/portal/me", headers=ch).json()["id"]
+    up_cv = client.post(f"/api/candidates/{cand_id}/resumes", headers=ch,
+                        files={"files": ("temp.txt", b"Test CV\nSkills: SQL", "text/plain")})
+    assert up_cv.status_code == 200
+    fid = up_cv.json()["files"][0]["id"]
+    assert client.delete(f"/api/candidates/{cand_id}/resumes/{fid}", headers=ch).status_code == 200
+
+    # Password reset flow (create disposable user so we don't mutate cached fixture password)
+    em = f"pwtest.{uuid.uuid4().hex[:6]}@aimuglobal.com"
+    cu = client.post("/api/users", headers=login(ADMIN), json={
+        "full_name": "PW Test", "email": em, "role": "executive", "password": "OldPass123!",
+    })
+    assert cu.status_code == 200
+    assert client.post("/api/auth/forgot-password", json={"email": em}).status_code == 200
+    from app.db import SessionLocal
+    from app.models import OutboundEmail
+    from sqlalchemy import select
+    with SessionLocal() as db:
+        mail = db.scalars(select(OutboundEmail).where(OutboundEmail.to_addr == em, OutboundEmail.kind == "password_reset")
+                          .order_by(OutboundEmail.id.desc())).first()
+        tok = [ln.strip() for ln in mail.body.splitlines() if ln.strip().startswith("eyJ")][0]
+    assert client.post("/api/auth/reset-password", json={"token": tok, "new_password": "NewPass123!"}).status_code == 200
+    # Reusing the same token must fail
+    assert client.post("/api/auth/reset-password", json={"token": tok, "new_password": "Another123!"}).status_code == 400
+    try:
+        r_new = client.post("/api/auth/login", json={"email": em, "password": "NewPass123!"})
+        assert r_new.status_code == 200
+        # Change password while logged in
+        assert client.post("/api/auth/change-password", json={
+            "current_password": "NewPass123!", "new_password": "Changed123!",
+        }).status_code == 200
+    finally:
+        client.cookies.clear()

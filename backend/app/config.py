@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     jooble_api_key: str | None = None
     careerjet_affid: str | None = None
     careerjet_user_ip: str = "81.2.69.142"
+    greenhouse_board_api_key: str | None = None
 
     # Optional first-boot bootstrap for fresh production deployments
     seed_demo_on_startup: bool = False

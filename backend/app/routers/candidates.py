@@ -303,6 +303,26 @@ def download_file(cid: int, fid: int, request: Request, user: User = Depends(req
                     headers={"Content-Disposition": f'attachment; filename="{f.filename}"'})
 
 
+@router.delete("/{cid}/resumes/{fid}")
+def delete_file(cid: int, fid: int, request: Request, user: User = Depends(require_roles(*STAFF, "candidate")), db: Session = Depends(get_db)):
+    get_candidate_for(db, user, cid)
+    f = db.get(ResumeFile, fid)
+    if not f or f.candidate_id != cid:
+        raise HTTPException(404, "File not found")
+    name = f.filename
+    was_primary = f.is_primary
+    storage.delete(f.storage_path)
+    db.delete(f)
+    db.flush()
+    if was_primary:
+        nxt = db.scalar(select(ResumeFile).where(ResumeFile.candidate_id == cid).order_by(ResumeFile.id.desc()))
+        if nxt:
+            nxt.is_primary = True
+    audit(db, user.id, "resume_file.deleted", "candidate", cid, name, ip=client_ip(request))
+    db.commit()
+    return {"ok": True}
+
+
 class PortalAccountIn(BaseModel):
     password: str
 

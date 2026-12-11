@@ -97,3 +97,32 @@ def list_replies(app_id: int, user: User = Depends(require_roles(*STAFF)), db: S
     return [{"id": r.id, "text": r.text, "classification": r.classification, "suggested_status": r.suggested_status,
              "applied_status": r.applied_status, "created_at": r.created_at.isoformat()}
             for r in db.scalars(select(ApplicationReply).where(ApplicationReply.application_id == a.id).order_by(ApplicationReply.id))]
+
+
+class FollowUpSendIn(BaseModel):
+    to_email: str
+    subject: str
+    body: str
+
+
+@router.post("/applications/{app_id}/send-followup")
+def send_followup(app_id: int, body: FollowUpSendIn, user: User = Depends(require_roles(*STAFF)), db: Session = Depends(get_db)):
+    from ..services import mailer
+    a = _app_for(db, user, app_id)
+    to = (body.to_email or "").strip()
+    if "@" not in to or "." not in to:
+        raise HTTPException(400, "Enter a valid employer contact email")
+    if not (body.body or "").strip():
+        raise HTTPException(400, "Follow-up message cannot be empty")
+    row = mailer.send(
+        db,
+        kind="followup",
+        to=to,
+        subject=(body.subject or f"Follow-up: {a.job_title} application").strip(),
+        body=body.body.strip(),
+        reply_to=user.email,
+        application_id=a.id,
+    )
+    audit(db, user.id, "application.followup_sent", "application", a.id, f"Follow-up to {to} ({row.status})")
+    db.commit()
+    return {"ok": row.status != "failed", "status": row.status, "error": row.error, "mode": row.mode}

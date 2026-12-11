@@ -4,7 +4,7 @@ import { UserPlus } from "lucide-react";
 import { api } from "@/lib/api";
 import { ROLE_LABEL, Role, useAuth } from "@/lib/auth";
 import { timeAgo } from "@/lib/format";
-import { Badge, Button, Card, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner, Table, Td, Th, toast, useLoad } from "@/components/ui";
+import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner, Table, Td, Th, toast, useLoad } from "@/components/ui";
 
 export default function Team() {
   const { user } = useAuth();
@@ -71,11 +71,13 @@ export default function Team() {
       </Card>
 
       <Card title="Candidate portal accounts" className="mt-4" pad={false}>
-        <Table head={<><Th>Name</Th><Th>Email</Th><Th>Status</Th><Th>Last login</Th></>}>
-          {portal.map((u) => (
-            <tr key={u.id}><Td className="font-medium">{u.full_name}</Td><Td className="text-navy-600">{u.email}</Td><Td><Badge tone={u.is_active ? "teal" : "slate"}>{u.is_active ? "Active" : "Disabled"}</Badge></Td><Td className="text-xs text-navy-500">{timeAgo(u.last_login_at)}</Td></tr>
-          ))}
-        </Table>
+        {!portal.length ? <Empty title="No candidate portal accounts yet" /> : (
+          <Table head={<><Th>Name</Th><Th>Email</Th><Th>Status</Th><Th>Last login</Th></>}>
+            {portal.map((u) => (
+              <tr key={u.id}><Td className="font-medium">{u.full_name}</Td><Td className="text-navy-600">{u.email}</Td><Td><Badge tone={u.is_active ? "teal" : "slate"}>{u.is_active ? "Active" : "Disabled"}</Badge></Td><Td className="text-xs text-navy-500">{timeAgo(u.last_login_at)}</Td></tr>
+            ))}
+          </Table>
+        )}
       </Card>
 
       <Modal open={open} onClose={() => setOpen(false)} title="Add user">

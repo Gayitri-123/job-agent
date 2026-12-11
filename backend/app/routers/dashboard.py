@@ -269,9 +269,37 @@ def list_integrations(user: User = Depends(require_roles(*STAFF)), db: Session =
         "job_feeds": integrations.feeds_status(),
         "application_channels": [{"id": c.id, "name": c.name, "automated": c.automated,
                                   "hosts": [h for h, cid in integrations.CHANNEL_HOSTS.items() if cid == c.id]}
-                                 for c in integrations.CHANNELS.values()],
+                                 for c in integrations.available_channels()],
         "automation_enabled": bool(get_setting(db, "automation_enabled")),
         "rate_per_minute": get_setting(db, "automation_rate_per_minute"),
         "policy": "Automated submission is only available for registered channels whose terms permit it. "
                   "No CAPTCHA, OTP or anti-bot circumvention. Applications are only marked Applied with a confirmation.",
+    }
+
+
+@router.get("/notifications")
+def notifications(user: User = Depends(require_roles(*STAFF)), db: Session = Depends(get_db)):
+    from ..services import careerops
+    exec_id = None if user.role in MANAGERS else user.id
+    cand_q = select(Candidate)
+    if exec_id:
+        cand_q = cand_q.where(Candidate.assigned_executive_id == exec_id)
+    deletions = list(db.scalars(cand_q.where(Candidate.deletion_requested_at.is_not(None))))
+    week_ago = datetime.now() - timedelta(days=7)
+    signups = list(db.scalars(cand_q.where(Candidate.created_at >= week_ago, Candidate.user_id.is_not(None)).order_by(Candidate.id.desc()).limit(5)))
+    followups = careerops.follow_ups(db, exec_id)
+    overdue = [f for f in followups if f.get("overdue")]
+    items = []
+    for c in deletions:
+        items.append({"id": f"del-{c.id}", "tone": "red", "title": f"GDPR erasure requested: {c.full_name}", "href": f"/candidates/{c.id}"})
+    for f in overdue[:5]:
+        items.append({"id": f"fu-{f['application_id']}", "tone": "amber", "title": f"Overdue follow-up: {f['candidate']} ({f['company']})", "href": f"/applications/{f['application_id']}"})
+    for c in signups:
+        items.append({"id": f"reg-{c.id}", "tone": "teal", "title": f"Portal candidate: {c.full_name}", "href": f"/candidates/{c.id}"})
+    return {
+        "count": len(deletions) + len(overdue),
+        "deletions": len(deletions),
+        "overdue_followups": len(overdue),
+        "recent_signups": len(signups),
+        "items": items[:10],
     }

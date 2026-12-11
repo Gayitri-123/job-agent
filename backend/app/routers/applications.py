@@ -164,6 +164,9 @@ class AppPatch(BaseModel):
     notes: str | None = None
     status: str | None = None
     failure_reason: str | None = None
+    interview_at: datetime | None = None
+    interview_notes: str | None = None
+    placement_fee: str | None = None
     resume_version_id: int | None = None
     cover_letter_id: int | None = None
     answers: list[dict] | None = None
@@ -191,7 +194,7 @@ def update(aid: int, body: AppPatch, request: Request, user: User = Depends(requ
         for bi in db.scalars(select(BulkItem).where(BulkItem.application_id == a.id)):
             if s == "failed":
                 bi.status, bi.error = "failed", body.failure_reason or a.failure_reason
-    for k in ("notes", "failure_reason"):
+    for k in ("notes", "failure_reason", "interview_at", "interview_notes", "placement_fee"):
         if k in changes:
             setattr(a, k, changes[k])
     if body.resume_version_id is not None:
@@ -295,6 +298,7 @@ def submit_automated(aid: int, request: Request, user: User = Depends(require_ro
     rv = db.get(ResumeVersion, a.resume_version_id)
     cl = db.get(CoverLetter, a.cover_letter_id) if a.cover_letter_id else None
     payload = {"candidate": {"name": c.full_name, "email": c.email}, "job_reference": a.job_reference,
+               "application_url": a.application_url,
                "resume_pdf": docgen.resume_pdf(rv.content, rv.template) if rv else None,
                "cover_letter": cl.body if cl else None, "answers": a.answers}
     audit(db, user.id, "automation.attempt", "application", a.id, channel.id)

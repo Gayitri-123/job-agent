@@ -69,7 +69,8 @@ def application_out(a: Application, full: bool = False) -> dict:
          "updated_at": iso(a.updated_at), "has_evidence": bool(a.submission_evidence or a.evidence_file)}
     if full:
         d |= {"submission_evidence": a.submission_evidence, "evidence_file": bool(a.evidence_file), "answers": a.answers or [],
-              "checklist": a.checklist or {}, "notes": a.notes, "failure_reason": a.failure_reason}
+              "checklist": a.checklist or {}, "notes": a.notes, "failure_reason": a.failure_reason,
+              "interview_at": iso(a.interview_at), "interview_notes": a.interview_notes, "placement_fee": a.placement_fee}
     return d
 
 

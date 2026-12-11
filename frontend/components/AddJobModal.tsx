@@ -12,12 +12,30 @@ export function AddJobModal({ open, onClose, onDone }: { open: boolean; onClose:
   const [cands, setCands] = useState<any[]>([]);
   const [chosen, setChosen] = useState<number[]>([]);
   const [busy, setBusy] = useState(false);
+  const [fetching, setFetching] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
     if (!open) return;
     api.get("/candidates?limit=200").then((d) => setCands((d.items || d).filter((c: any) => c.status === "active" && c.consent_applications)));
   }, [open]);
   const set = (k: keyof typeof EMPTY) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setF({ ...f, [k]: e.target.value });
+
+  async function fetchUrl() {
+    if (!f.url.trim()) return;
+    setFetching(true); setErr(null);
+    try {
+      const r = await api.post("/jobs/import-url", { url: f.url.trim() });
+      setF((prev) => ({
+        ...prev,
+        title: prev.title || r.title || "",
+        company: prev.company || r.company || "",
+        location: prev.location || r.location || "",
+        salary: prev.salary || r.salary || "",
+        description: prev.description || r.description || "",
+      }));
+      toast("Job details fetched from URL — please review");
+    } catch (e: any) { setErr(e.message); } finally { setFetching(false); }
+  }
 
   async function submit() {
     setBusy(true); setErr(null);
@@ -32,7 +50,12 @@ export function AddJobModal({ open, onClose, onDone }: { open: boolean; onClose:
     <Modal open={open} onClose={onClose} title="Add a job you found" wide>
       <p className="mb-4 text-sm text-navy-500">For UK jobs on LinkedIn, Indeed, Totaljobs, CV-Library, Job Today or any site without an open API. Paste the details and choose candidates: the agent automatically detects the source, scores the match, and writes a tailored CV and cover letter for each. If the advert lists an application email, it queues for email sending; otherwise you apply on the site and record the confirmation.</p>
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Job link" hint="e.g. LinkedIn, Totaljobs, CV-Library, Indeed or employer URL"><Input value={f.url} onChange={set("url")} placeholder="https://" /></Field>
+        <Field label="Job link" hint="e.g. LinkedIn, Totaljobs, CV-Library, Indeed or employer URL">
+          <div className="flex gap-2">
+            <Input value={f.url} onChange={set("url")} placeholder="https://" />
+            <Button type="button" size="sm" variant="secondary" onClick={fetchUrl} loading={fetching} disabled={!f.url.trim()}>Fetch</Button>
+          </div>
+        </Field>
         <Field label="Job title"><Input value={f.title} onChange={set("title")} /></Field>
         <Field label="Company"><Input value={f.company} onChange={set("company")} /></Field>
         <Field label="Location (UK)" hint="Town or city, or Remote (UK)"><Input value={f.location} onChange={set("location")} /></Field>

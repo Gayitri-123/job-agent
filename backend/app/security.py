@@ -41,6 +41,19 @@ def decode_token(token: str) -> dict:
     return jwt.decode(token, settings.secret_key, algorithms=["HS256"])
 
 
+def create_reset_token(user_id: int, password_hash: str) -> str:
+    exp = datetime.now(timezone.utc) + timedelta(minutes=30)
+    return jwt.encode({"sub": str(user_id), "purpose": "pw_reset", "pv": password_version(password_hash), "exp": exp},
+                      settings.secret_key, algorithm="HS256")
+
+
+def decode_reset_token(token: str) -> dict:
+    data = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
+    if data.get("purpose") != "pw_reset":
+        raise jwt.InvalidTokenError("Invalid reset token")
+    return data
+
+
 def _fernet() -> Fernet:
     key = settings.encryption_key
     if key:

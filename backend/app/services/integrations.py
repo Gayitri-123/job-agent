@@ -347,9 +347,60 @@ class SandboxATSChannel(Channel):
         return SubmissionResult(True, f"SBX-{uuid.uuid4().hex[:10].upper()}", "Accepted by sandbox ATS")
 
 
-CHANNELS: dict[str, Channel] = {c.id: c for c in [SandboxATSChannel()]}
+class GreenhouseBoardChannel(Channel):
+    """Official Greenhouse Job Board API submission (requires GREENHOUSE_BOARD_API_KEY issued for the board)."""
+    id = "greenhouse_board"
+    name = "Greenhouse Job Board API (official employer API)"
+    automated = True
+
+    def submit(self, payload: dict) -> SubmissionResult:
+        if not settings.greenhouse_board_api_key:
+            return SubmissionResult(False, None, "GREENHOUSE_BOARD_API_KEY not configured — submit via the employer portal")
+        url = payload.get("application_url") or ""
+        m = re.search(r"greenhouse\.io/([^/]+)/jobs/(\d+)", url, re.I)
+        if not m:
+            return SubmissionResult(False, None, "Could not parse Greenhouse board slug and job ID from URL")
+        slug, job_id = m.group(1), m.group(2)
+        cand = payload.get("candidate") or {}
+        name_parts = (cand.get("name") or "").strip().split(" ", 1)
+        first_name = name_parts[0] or "Candidate"
+        last_name = name_parts[1] if len(name_parts) > 1 else first_name
+        files = {}
+        if payload.get("resume_pdf"):
+            files["resume"] = ("cv.pdf", payload["resume_pdf"], "application/pdf")
+        if payload.get("cover_letter"):
+            files["cover_letter"] = ("cover_letter.txt", payload["cover_letter"].encode("utf-8"), "text/plain")
+        try:
+            r = httpx.post(
+                f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{job_id}",
+                auth=(settings.greenhouse_board_api_key, ""),
+                data={"first_name": first_name, "last_name": last_name, "email": cand.get("email") or ""},
+                files=files or None,
+                timeout=20,
+            )
+            if r.status_code in (200, 201):
+                data = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+                conf_id = str(data.get("id") or f"GH-{job_id}-{uuid.uuid4().hex[:6].upper()}")
+                return SubmissionResult(True, conf_id, "Submitted via Greenhouse Job Board API")
+            return SubmissionResult(False, None, f"Greenhouse API returned HTTP {r.status_code}")
+        except Exception as e:
+            return SubmissionResult(False, None, f"Greenhouse API error: {type(e).__name__}")
+
+
+_ALL_CHANNELS: dict[str, Channel] = {c.id: c for c in [GreenhouseBoardChannel(), SandboxATSChannel()]}
 # Applications whose URL host matches are eligible for the automated channel.
-CHANNEL_HOSTS = {"sandbox-ats.example.org": "sandbox_ats"}
+CHANNEL_HOSTS = {
+    "boards.greenhouse.io": "greenhouse_board",
+    "job-boards.greenhouse.io": "greenhouse_board",
+    "sandbox-ats.example.org": "sandbox_ats",
+}
+
+
+def available_channels() -> list[Channel]:
+    return [c for c in _ALL_CHANNELS.values() if c.id != "sandbox_ats" or _demo_allowed()]
+
+
+CHANNELS: dict[str, Channel] = _ALL_CHANNELS
 
 
 def channel_for_url(url: str | None) -> Channel | None:
@@ -358,4 +409,8 @@ def channel_for_url(url: str | None) -> Channel | None:
         return None
     host = urlparse(url).netloc.lower()
     cid = CHANNEL_HOSTS.get(host)
-    return CHANNELS.get(cid) if cid else None
+    if cid == "sandbox_ats" and not _demo_allowed():
+        return None
+    if cid == "greenhouse_board" and not settings.greenhouse_board_api_key:
+        return None
+    return _ALL_CHANNELS.get(cid) if cid else None

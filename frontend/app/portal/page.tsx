@@ -1,21 +1,27 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { CheckCircle2, Download, LogOut, Plane, ShieldAlert, Upload } from "lucide-react";
+import { CheckCircle2, Download, KeyRound, LogOut, Plane, Send, ShieldAlert, Trash2, Upload } from "lucide-react";
 import { api, download } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { fmtDate, splitList } from "@/lib/format";
 import { Check } from "@/components/CandidateForm";
-import { Badge, Button, Card, Empty, Field, Input, Modal, ScoreBadge, Select, Spinner, StatusBadge, Table, Td, Th, toast, useLoad } from "@/components/ui";
+import { Badge, Button, Card, Empty, ErrorBox, Field, Input, Modal, ScoreBadge, Select, Spinner, StatusBadge, Table, Td, Th, toast, useLoad } from "@/components/ui";
 
 export default function Portal() {
   const { user, loading, logout } = useAuth();
   const router = useRouter();
   useEffect(() => { if (!loading && (!user || user.role !== "candidate")) router.replace("/login"); }, [user, loading, router]);
   const { data: me, reload } = useLoad(() => (user?.role === "candidate" ? api.get("/portal/me") : Promise.resolve(null)), [user?.id]);
+  const { data: jobs, reload: reloadJobs } = useLoad(() => (user?.role === "candidate" ? api.get("/portal/jobs") : Promise.resolve(null)), [user?.id]);
   const [form, setForm] = useState<any>(null);
   const [consent, setConsent] = useState({ consent_processing: false, consent_applications: false, consent_auto_apply: false });
   const [delOpen, setDelOpen] = useState(false);
+  const [pwOpen, setPwOpen] = useState(false);
+  const [curPw, setCurPw] = useState("");
+  const [newPw, setNewPw] = useState("");
+  const [pwErr, setPwErr] = useState<string | null>(null);
+  const [pwBusy, setPwBusy] = useState(false);
   useEffect(() => {
     if (!me) return;
     setForm({ headline: me.headline || "", skills: (me.skills || []).join(", "), phone: me.phone || "", location: me.location || "", preferred_titles: me.preferred_titles.join(", "), preferred_locations: me.preferred_locations.join(", "),
@@ -47,8 +53,17 @@ export default function Portal() {
       Array.from(files).forEach((f) => fd.append("files", f));
       await api.upload(`/candidates/${me.id}/resumes`, fd);
       toast("CV uploaded. Your details were filled from it, please check them below.");
-      reload();
+      reload(); reloadJobs();
     } catch (e: any) { toast(e.message, "err"); }
+  }
+  async function changePw(e: React.FormEvent) {
+    e.preventDefault();
+    setPwBusy(true); setPwErr(null);
+    try {
+      await api.post("/auth/change-password", { current_password: curPw, new_password: newPw });
+      toast("Password updated");
+      setPwOpen(false); setCurPw(""); setNewPw("");
+    } catch (e: any) { setPwErr(e.message); } finally { setPwBusy(false); }
   }
 
   return (
@@ -56,7 +71,10 @@ export default function Portal() {
       <header className="bg-navy-900 text-white">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-4">
           <div className="flex items-center gap-2 font-semibold"><span className="grid h-8 w-8 place-items-center rounded-lg bg-teal-500"><Plane className="h-4 w-4" /></span>Candidate portal</div>
-          <button onClick={logout} className="flex items-center gap-1.5 text-sm text-navy-200 hover:text-white"><LogOut className="h-4 w-4" />Sign out</button>
+          <div className="flex items-center gap-4">
+            <button onClick={() => { setPwErr(null); setPwOpen(true); }} className="flex items-center gap-1.5 text-sm text-navy-200 hover:text-white"><KeyRound className="h-4 w-4" />Password</button>
+            <button onClick={logout} className="flex items-center gap-1.5 text-sm text-navy-200 hover:text-white"><LogOut className="h-4 w-4" />Sign out</button>
+          </div>
         </div>
       </header>
       <main className="mx-auto max-w-5xl space-y-4 px-4 py-6">
@@ -132,7 +150,18 @@ export default function Portal() {
 
           <div className="space-y-4">
             <Card title="My original resume">
-              <ul className="mb-3 space-y-1 text-sm">{me.resume_files.map((f: any) => <li key={f.id} className="flex justify-between"><span>{f.filename}</span><span className="text-xs text-navy-400">{fmtDate(f.created_at)}</span></li>)}</ul>
+              <ul className="mb-3 space-y-1.5 text-sm">
+                {me.resume_files.map((f: any) => (
+                  <li key={f.id} className="flex items-center justify-between gap-2">
+                    <span className="truncate">{f.filename}</span>
+                    <span className="flex shrink-0 items-center gap-1">
+                      <span className="text-xs text-navy-400">{fmtDate(f.created_at)}</span>
+                      <button type="button" aria-label="Download resume" onClick={() => download(`/candidates/${me.id}/resumes/${f.id}/download`, f.filename)} className="rounded p-1 text-navy-500 hover:bg-navy-50 hover:text-navy-900"><Download className="h-3.5 w-3.5" /></button>
+                      <button type="button" aria-label="Delete resume" onClick={async () => { await api.del(`/candidates/${me.id}/resumes/${f.id}`); toast("Resume removed"); reload(); }} className="rounded p-1 text-navy-400 hover:bg-red-50 hover:text-red-600"><Trash2 className="h-3.5 w-3.5" /></button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
               <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-navy-200 px-3 py-2 text-sm font-medium text-navy-800 hover:bg-navy-50">
                 <Upload className="h-4 w-4" />Upload new resume<input type="file" accept=".pdf,.docx,.txt" className="hidden" onChange={(e) => upload(e.target.files)} />
               </label>
@@ -153,7 +182,39 @@ export default function Portal() {
             </Card>
           </div>
         </div>
+        <Card title="Matched UK jobs for you" pad={false}>
+          {!(jobs as any[] | null)?.length ? <Empty title="No open jobs matched yet" /> : (
+            <Table head={<><Th>Role</Th><Th>Location</Th><Th>Match</Th><Th /></>}>
+              {(jobs as any[]).map((j) => (
+                <tr key={j.id}>
+                  <Td><div className="font-medium">{j.title}</div><div className="text-xs text-navy-500">{j.company}{j.salary ? ` · ${j.salary}` : ""}</div></Td>
+                  <Td className="text-xs text-navy-600">{j.location || "UK"}</Td>
+                  <Td><ScoreBadge score={j.score} /></Td>
+                  <Td className="text-right">
+                    {j.already_requested ? <Badge tone="teal">Requested</Badge> : (
+                      <Button size="sm" variant="teal" disabled={!me.consent_processing}
+                        onClick={async () => { await api.post(`/portal/jobs/${j.id}/request`); toast("Application requested for recruiter review"); reload(); reloadJobs(); }}>
+                        <Send className="h-3.5 w-3.5" />Request apply
+                      </Button>
+                    )}
+                  </Td>
+                </tr>
+              ))}
+            </Table>
+          )}
+        </Card>
       </main>
+      <Modal open={pwOpen} onClose={() => setPwOpen(false)} title="Change password">
+        <form onSubmit={changePw} className="space-y-3">
+          <Field label="Current password"><Input type="password" required value={curPw} onChange={(e) => setCurPw(e.target.value)} /></Field>
+          <Field label="New password" hint="At least 8 characters"><Input type="password" required minLength={8} value={newPw} onChange={(e) => setNewPw(e.target.value)} /></Field>
+          <ErrorBox error={pwErr} />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="secondary" onClick={() => setPwOpen(false)}>Cancel</Button>
+            <Button type="submit" variant="teal" loading={pwBusy}>Update password</Button>
+          </div>
+        </form>
+      </Modal>
       <Modal open={delOpen} onClose={() => setDelOpen(false)} title="Request data deletion">
         <p className="text-sm text-navy-700">Under UK GDPR you can ask us to erase your personal data. We will stop all processing and delete your profile, resumes, generated documents and application records. This cannot be undone.</p>
         <div className="mt-4 flex justify-end gap-2">

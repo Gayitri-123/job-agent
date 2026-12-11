@@ -15,7 +15,7 @@ export default function Jobs() {
   return (
     <>
       <PageHeader title="Jobs" subtitle="Job descriptions added manually, uploaded, imported via CSV or authorised feeds."
-        actions={<Link href="/builder"><Button variant="teal"><Sparkles className="h-4 w-4" />Add JD & tailor CV</Button></Link>} />
+        actions={<Link href="/builder" className="inline-flex items-center gap-1.5 rounded-lg bg-teal-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-teal-700"><Sparkles className="h-4 w-4" />Add JD & tailor CV</Link>} />
       <Card pad={false}>
         <div className="border-b border-navy-100 p-4"><Input placeholder="Search title or company…" value={q} onChange={(e) => setQ(e.target.value)} className="max-w-md" /></div>
         {loading && !data ? <Spinner /> : !(data as any[])?.length ? <Empty title="No jobs found" /> : (

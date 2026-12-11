@@ -98,6 +98,77 @@ def feed_search(body: FeedSearch, request: Request, user: User = Depends(require
         raise HTTPException(502, f"Feed error: {e}")
 
 
+class UrlImportIn(BaseModel):
+    url: str
+
+
+@router.post("/import-url")
+def import_job_url(body: UrlImportIn, user: User = Depends(require_roles(*STAFF))):
+    """Fetch a public job posting URL and extract title, company, location, salary, and description."""
+    import json
+    import re
+    from ..services import careerops
+    from ..services.company_boards import html_to_text
+
+    url = (body.url or "").strip()
+    try:
+        careerops._assert_public_url(url)
+        status, html = careerops._fetch(url)
+    except ValueError as e:
+        raise HTTPException(400, f"Invalid or disallowed URL: {e}")
+    except Exception as e:
+        raise HTTPException(502, f"Could not fetch URL: {type(e).__name__}")
+
+    if status >= 400 or not html.strip():
+        raise HTTPException(422, f"Employer page returned HTTP {status}. Paste the job description manually.")
+    low = html[:8000].lower()
+    if any(w in low for w in ("cf-browser-verification", "captcha", "verify you are human", "access denied")):
+        raise HTTPException(422, "This site blocks automated fetching (anti-bot/login wall). Please paste the job description manually.")
+
+    title = company = location = salary = description = ""
+    for m in re.finditer(r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', html, re.S | re.I):
+        try:
+            payload = json.loads(m.group(1))
+        except Exception:
+            continue
+        items = payload if isinstance(payload, list) else (payload.get("@graph") if isinstance(payload, dict) and "@graph" in payload else [payload])
+        for obj in items:
+            if not isinstance(obj, dict) or obj.get("@type") != "JobPosting":
+                continue
+            title = str(obj.get("title") or title).strip()
+            org = obj.get("hiringOrganization")
+            if isinstance(org, dict):
+                company = str(org.get("name") or company).strip()
+            loc = obj.get("jobLocation")
+            if isinstance(loc, list) and loc:
+                loc = loc[0]
+            if isinstance(loc, dict):
+                addr = loc.get("address") if isinstance(loc.get("address"), dict) else {}
+                location = ", ".join(str(addr.get(k)).strip() for k in ("addressLocality", "addressRegion") if addr.get(k)) or location
+            sal = obj.get("baseSalary")
+            if isinstance(sal, dict):
+                val = sal.get("value") if isinstance(sal.get("value"), dict) else {}
+                cur = sal.get("currency") or "£"
+                mn, mx = val.get("minValue"), val.get("maxValue")
+                if mn and mx:
+                    salary = f"{cur}{mn} - {cur}{mx}"
+                elif mn or val.get("value"):
+                    salary = f"{cur}{mn or val.get('value')}"
+            if obj.get("description"):
+                description = html_to_text(str(obj["description"]))
+            break
+        if description:
+            break
+
+    if not title:
+        mh = re.search(r"<h1[^>]*>(.*?)</h1>", html, re.S | re.I) or re.search(r"<title[^>]*>(.*?)</title>", html, re.S | re.I)
+        if mh:
+            title = html_to_text(mh.group(1))[:200]
+    if not description:
+        description = html_to_text(html)[:12000]
+    return {"url": url, "title": title, "company": company, "location": location, "salary": salary, "description": description}
+
+
 @router.get("/{jid}")
 def get_job(jid: int, user: User = Depends(require_roles(*STAFF)), db: Session = Depends(get_db)):
     j = db.get(Job, jid)

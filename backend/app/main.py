@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .config import get_settings
-from .db import Base, engine
+from .db import Base, engine, ensure_schema_columns
 from .routers import agent as agent_router, applications, auth, bulk, candidates, dashboard, documents, insights, jobs, portal
 from .services import agent, worker
 
@@ -182,6 +182,7 @@ def bootstrap_on_startup() -> None:
 async def lifespan(app: FastAPI):
     check_config()
     Base.metadata.create_all(engine)  # use Alembic migrations in production
+    ensure_schema_columns(engine)
     bootstrap_on_startup()
     if settings.run_worker:
         worker.start_background()

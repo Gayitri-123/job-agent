@@ -152,6 +152,7 @@ export default function CandidatePage() {
                       {!f.is_primary && <Button size="sm" variant="ghost" onClick={async () => { await api.post(`/candidates/${id}/resumes/${f.id}/primary`); reload(); }}><Star className="h-3.5 w-3.5" />Make primary</Button>}
                       <Button size="sm" variant="secondary" onClick={() => parseFile(f.id)}>Parse</Button>
                       <Button size="sm" variant="secondary" onClick={() => download(`/candidates/${id}/resumes/${f.id}/download`, f.filename)}><Download className="h-3.5 w-3.5" /></Button>
+                      <Button size="sm" variant="ghost" aria-label="Delete resume" onClick={async () => { await api.del(`/candidates/${id}/resumes/${f.id}`); toast("Resume removed"); reload(); }}><Trash2 className="h-3.5 w-3.5 text-red-600" /></Button>
                     </div>
                   </li>
                 ))}

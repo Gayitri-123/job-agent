@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Bot, CheckCircle2, Circle, ExternalLink, FileText, Lock, MessageSquareText, Plus, Send, ShieldCheck, Trash2 } from "lucide-react";
 import { api, ApiError, download } from "@/lib/api";
 import { APP_STATUS, fmtDate } from "@/lib/format";
+import { Check } from "@/components/CandidateForm";
 import { MatchPanel } from "@/components/Resume";
 import { Badge, Button, Card, ErrorBox, Field, Input, PageHeader, Select, Spinner, StatusBadge, Textarea, toast, useLoad } from "@/components/ui";
 
@@ -19,6 +20,7 @@ const SOURCE: Record<string, { label: string; tone: any }> = {
 export default function ApplicationPage() {
   const { id } = useParams<{ id: string }>();
   const { data: a, error, setData } = useLoad(() => api.get(`/applications/${id}`), [id]);
+  const { data: replies, reload: reloadReplies } = useLoad(() => api.get(`/insights/applications/${id}/replies`), [id]);
   const [answers, setAnswers] = useState<any[]>([]);
   const [notes, setNotes] = useState("");
   const [evidence, setEvidence] = useState("");
@@ -27,8 +29,21 @@ export default function ApplicationPage() {
   const [busy, setBusy] = useState<string | null>(null);
   const [failReason, setFailReason] = useState("");
   const [newQ, setNewQ] = useState("");
+  const [replyText, setReplyText] = useState("");
+  const [applySuggestion, setApplySuggestion] = useState(true);
+  const [interviewAt, setInterviewAt] = useState("");
+  const [interviewNotes, setInterviewNotes] = useState("");
+  const [placementFee, setPlacementFee] = useState("");
 
-  useEffect(() => { if (a) { setAnswers(a.answers || []); setNotes(a.notes || ""); } }, [a]);
+  useEffect(() => {
+    if (a) {
+      setAnswers(a.answers || []);
+      setNotes(a.notes || "");
+      setInterviewAt(a.interview_at ? a.interview_at.slice(0, 16) : "");
+      setInterviewNotes(a.interview_notes || "");
+      setPlacementFee(a.placement_fee || "");
+    }
+  }, [a]);
   if (error) return <ErrorBox error={error} />;
   if (!a) return <Spinner />;
 
@@ -59,6 +74,17 @@ export default function ApplicationPage() {
     fd.append("evidence", evidence);
     if (file) fd.append("file", file);
     return run("submit", () => api.upload(`/applications/${a.id}/submit-manual`, fd), "Submission recorded with evidence");
+  }
+  async function logReply() {
+    if (!replyText.trim()) return;
+    setBusy("reply");
+    try {
+      const r = await api.post(`/insights/applications/${a.id}/replies`, { text: replyText, apply_suggestion: applySuggestion });
+      toast(`Reply classified: ${r.classification}${r.applied_status ? ` (status → ${r.status})` : ""}`);
+      setReplyText("");
+      reloadReplies();
+      setData(await api.get(`/applications/${a.id}`));
+    } catch (e: any) { toast(e.message, "err"); } finally { setBusy(null); }
   }
 
   const checklist = Object.entries(a.checklist as Record<string, { label: string; ok: boolean; auto: boolean }>);
@@ -216,10 +242,42 @@ export default function ApplicationPage() {
                   </Select>
                 </Field>
               </div>
+              {(a.status === "interview" || a.status === "offer") && (
+                <div className="mt-4 space-y-2.5 border-t border-navy-100 pt-3">
+                  <Field label="Interview date & time"><Input type="datetime-local" value={interviewAt} onChange={(e) => setInterviewAt(e.target.value)} /></Field>
+                  <Field label="Interview details / meeting link"><Textarea rows={2} value={interviewNotes} onChange={(e) => setInterviewNotes(e.target.value)} placeholder="Teams/Zoom link, interviewer name, location…" /></Field>
+                  {a.status === "offer" && <Field label="Placement salary / agency fee"><Input value={placementFee} onChange={(e) => setPlacementFee(e.target.value)} placeholder="e.g. £35,000 / 15% fee" /></Field>}
+                  <Button size="sm" variant="secondary" loading={busy === "patch"}
+                    onClick={() => patch({ interview_at: interviewAt ? new Date(interviewAt).toISOString() : null, interview_notes: interviewNotes || null, placement_fee: placementFee || null }, "Interview / placement details saved")}>
+                    Save details
+                  </Button>
+                </div>
+              )}
               <ErrorBox error={err?.msg} />
             </Card>
           )}
           {a.failure_reason && <Card title="Failure reason"><p className="text-sm text-red-700">{a.failure_reason}</p></Card>}
+
+          <Card title="Employer replies">
+            <div className="space-y-2">
+              <Textarea rows={3} value={replyText} onChange={(e) => setReplyText(e.target.value)} placeholder="Paste an employer reply email to auto-classify (interview invite, rejection, holding reply)…" />
+              <Check label="Automatically update status from reply" checked={applySuggestion} onChange={setApplySuggestion} />
+              <Button size="sm" variant="secondary" disabled={!replyText.trim()} loading={busy === "reply"} onClick={logReply}>Log &amp; classify reply</Button>
+            </div>
+            {(replies as any[] | null)?.length ? (
+              <ul className="mt-3 space-y-2 border-t border-navy-100 pt-3 text-xs">
+                {(replies as any[]).map((r) => (
+                  <li key={r.id} className="rounded bg-navy-50 p-2">
+                    <div className="flex items-center justify-between font-medium text-navy-800">
+                      <span>{r.classification.replace(/_/g, " ")}</span>
+                      <span className="text-navy-400">{fmtDate(r.created_at, true)}</span>
+                    </div>
+                    <p className="mt-1 whitespace-pre-wrap text-navy-600">{r.text}</p>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </Card>
 
           <Card title="Notes">
             <Textarea rows={4} value={notes} onChange={(e) => setNotes(e.target.value)} />

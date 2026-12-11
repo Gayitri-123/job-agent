@@ -8,11 +8,12 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..deps import client_ip, require_roles
-from ..models import Application, Candidate, ResumeFile, ResumeVersion, User
+from ..models import Application, Candidate, Job, ResumeFile, ResumeVersion, User
 from ..serializers import candidate_out, iso, resume_file_out, resume_out
-from ..services import agent
+from ..services import agent, local_engine
 from ..services.audit import audit
 from ..services.gdpr import export_response
+from ..services.workflow import candidate_profile, ensure_analysis
 from ..utils import utcnow
 
 router = APIRouter(prefix="/portal", tags=["candidate portal"])
@@ -109,3 +110,62 @@ def deletion_request(request: Request, user: User = Depends(require_roles("candi
     audit(db, user.id, "candidate.deletion_requested", "candidate", c.id, "Right to erasure requested", ip=client_ip(request))
     db.commit()
     return {"ok": True, "message": "Your deletion request has been recorded. The agency will action it within one month, as required by UK GDPR."}
+
+
+@router.get("/jobs")
+def portal_jobs(user: User = Depends(require_roles("candidate")), db: Session = Depends(get_db)):
+    """Matched jobs from the agency's job list that the candidate can request an application for."""
+    c = _me(db, user)
+    prof = candidate_profile(db, c)
+    applied_job_ids = set(db.scalars(select(Application.job_id).where(Application.candidate_id == c.id, Application.job_id.is_not(None))))
+    out = []
+    for j in db.scalars(select(Job).order_by(Job.id.desc()).limit(60)):
+        if j.source == "demo_feed":
+            continue
+        analysis = j.analysis or local_engine.analyse_jd(j.description, j.title, j.company)
+        m = local_engine.match_candidate(prof, analysis)
+        out.append({
+            "id": j.id,
+            "title": j.title,
+            "company": j.company,
+            "location": j.location,
+            "salary": j.salary,
+            "url": j.url,
+            "score": m["score"],
+            "matched_skills": m["matched_skills"][:5],
+            "already_requested": j.id in applied_job_ids,
+        })
+    return sorted(out, key=lambda x: -x["score"])[:20]
+
+
+@router.post("/jobs/{jid}/request")
+def request_job_application(jid: int, request: Request, user: User = Depends(require_roles("candidate")), db: Session = Depends(get_db)):
+    """Candidate requests their recruiter to prepare/submit an application for this job."""
+    c = _me(db, user)
+    if not c.consent_processing:
+        raise HTTPException(400, "Please enable data processing consent under Consent & privacy first.")
+    j = db.get(Job, jid)
+    if not j:
+        raise HTTPException(404, "Job not found")
+    existing = db.scalar(select(Application).where(Application.candidate_id == c.id, Application.job_id == j.id))
+    if existing:
+        return {"ok": True, "application_id": existing.id, "status": existing.status}
+    from ..services.ai import AIService
+    ensure_analysis(db, AIService(db, user.id), j)
+    app = Application(
+        candidate_id=c.id,
+        executive_id=c.assigned_executive_id,
+        job_id=j.id,
+        company=j.company,
+        job_title=j.title,
+        job_reference=j.job_reference,
+        application_url=j.url,
+        status="jd_analysed",
+        date_prepared=utcnow(),
+        notes="Requested by candidate via Candidate Portal",
+    )
+    db.add(app)
+    db.flush()
+    audit(db, user.id, "application.candidate_requested", "application", app.id, f"{j.title} @ {j.company}", ip=client_ip(request))
+    db.commit()
+    return {"ok": True, "application_id": app.id, "status": app.status}

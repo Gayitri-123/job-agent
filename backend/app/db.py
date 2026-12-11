@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
 from .config import get_settings
@@ -33,3 +33,23 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+def ensure_schema_columns(target_engine=engine) -> None:
+    """Safely add new columns to existing SQLite/PostgreSQL tables when upgrading without Alembic."""
+    insp = inspect(target_engine)
+    if not insp.has_table("applications"):
+        return
+    cols = {c["name"] for c in insp.get_columns("applications")}
+    dt_type = "TIMESTAMP" if target_engine.dialect.name == "postgresql" else "DATETIME"
+    stmts = []
+    if "interview_at" not in cols:
+        stmts.append(f"ALTER TABLE applications ADD COLUMN interview_at {dt_type}")
+    if "interview_notes" not in cols:
+        stmts.append("ALTER TABLE applications ADD COLUMN interview_notes TEXT")
+    if "placement_fee" not in cols:
+        stmts.append("ALTER TABLE applications ADD COLUMN placement_fee VARCHAR(100)")
+    if stmts:
+        with target_engine.begin() as conn:
+            for s in stmts:
+                conn.execute(text(s))

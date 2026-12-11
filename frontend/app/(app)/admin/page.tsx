@@ -65,7 +65,7 @@ export default function Admin() {
         </Card>
         <Card title="AI usage & cost">
           <div className="flex items-end justify-between">
-            <div><div className="text-3xl font-semibold tabular-nums text-navy-900">{usd(d.ai.month_cost)}</div><div className="text-xs text-navy-500">this month · budget {usd(d.ai.budget)}</div></div>
+            <div><div className="text-3xl font-semibold tabular-nums text-navy-900">{usd(d.ai.month_cost)}</div><div className="text-xs text-navy-500">this month · budget {usd(d.ai.budget)} (OpenAI USD)</div></div>
             <Badge tone={d.ai.status?.status === "degraded" ? "amber" : "navy"}><Cpu className="h-3 w-3" />{d.ai.engine}{d.ai.status?.status === "degraded" && " · failing"}</Badge>
           </div>
           <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-navy-100"><div className="h-full rounded-full bg-teal-500" style={{ width: `${budgetPct}%` }} /></div>
